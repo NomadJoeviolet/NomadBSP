@@ -15,9 +15,10 @@ set(CMAKE_TRY_COMPILE_TARGET_TYPE STATIC_LIBRARY)
 # Cube 生成的 stm32cubemx CMake 通过该变量链接数学库；其他工具链（如 armclang）可留空。
 set(TOOLCHAIN_LINK_LIBRARIES m)
 
-list(APPEND CMAKE_TRY_COMPILE_PLATFORM_VARIABLES BSP_BOARD FIRMWARE_TOOLCHAIN)
-if(NOT DEFINED BSP_CPU_CORE)
-    include("${CMAKE_CURRENT_LIST_DIR}/../../board/${BSP_BOARD}/board.cmake")
+list(APPEND CMAKE_TRY_COMPILE_PLATFORM_VARIABLES
+    BSP_CPU_CORE BSP_CPU_FPU BSP_CPU_FLOAT_ABI FIRMWARE_TOOLCHAIN)
+if(NOT BSP_CPU_CORE)
+    message(FATAL_ERROR "BSP_CPU_CORE must be defined before loading the toolchain file")
 endif()
 
 set(bsp_cpu_flags "-mcpu=${BSP_CPU_CORE}")

@@ -13,6 +13,7 @@ NomadBSP/
 │       ├── board.cmake         # 纯硬件事实声明（芯片、内核、FPU、启动/链接词干）
 │       └── generated/          # CubeMX 原生生成目录（框架只读接入，不修改任何生成文件）
 ├── cmake/
+│   ├── select_board.cmake      # 板卡优先级寻址（App/board/<name> 优先，回退至 BSP/board/<name>）与切板锁定
 │   ├── toolchain/              # 编译器工具链定义与切换保护（gcc-arm-none-eabi，预留 armclang / iar-arm）
 │   ├── linker.cmake            # 按编译器族解析芯片启动文件与链接脚本
 │   ├── cube.cmake              # CubeMX 只读接入、RTOS 中间件拦截与 HAL 时基自动推导
@@ -50,7 +51,7 @@ NomadBSP/
 
 ## 板卡接入约定
 
-新增板卡（置于本仓 `board/<name>/` 或业务工程根下 `Boards/<name>/`）只需提供一份纯声明式的 `board.cmake`：
+新增板卡（优先置于业务工程 `App/board/<name>/`，或内置于本仓 `board/<name>/`）只需提供一份纯声明式的 `board.cmake`：
 
 ```cmake
 set(BSP_GENERATED_DIR "${CMAKE_CURRENT_LIST_DIR}/generated")
