@@ -1,0 +1,2 @@
+# Cube POSIX hooks must keep LF on Windows checkouts.
+/board/*/scripts/*.sh text eol=lf
