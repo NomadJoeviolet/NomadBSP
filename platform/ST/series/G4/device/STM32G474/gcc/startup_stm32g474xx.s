@@ -26,7 +26,7 @@
 
 /* NomadOS 启动适配说明
  * 本文件由框架维护；相对 Cube 原版：
- * 1. 初始化 ../memory.hpp 放置宏对应的 .ccmram_code 与 .bss.ccmram 段；
+ * 1. 初始化 ../memory.hpp 放置宏对应的 .ccmram_code、.data.ccmram 与 .bss.ccmram 段；
  * 2. 取消 Reset_Handler 中对 __libc_init_array 的调用，交由 NomadOS 启动线程在
  *    硬件外设初始化完成后执行唯一一次 C++ 全局构造。
  */
@@ -53,6 +53,31 @@ defined in linker script */
 
 .equ  BootRAM,        0xF1E0F85F
 
+.macro COPY_SECTION dst_start, dst_end, src_load
+  ldr r0, =\dst_start
+  ldr r1, =\dst_end
+  ldr r2, =\src_load
+1:
+  cmp r0, r1
+  bcs 2f
+  ldr r3, [r2], #4
+  str r3, [r0], #4
+  b 1b
+2:
+.endm
+
+.macro ZERO_SECTION dst_start, dst_end
+  movs r3, #0
+  ldr r0, =\dst_start
+  ldr r1, =\dst_end
+1:
+  cmp r0, r1
+  bcs 2f
+  str r3, [r0], #4
+  b 1b
+2:
+.endm
+
     .section .text.Reset_Handler
   .weak Reset_Handler
   .type Reset_Handler, %function
@@ -64,56 +89,14 @@ Reset_Handler:
   bl    SystemInit
 
 /* Copy the data segment initializers from flash to SRAM */
-  ldr r0, =_sdata
-  ldr r1, =_edata
-  ldr r2, =_sidata
-  movs r3, #0
-  b LoopCopyDataInit
-
-CopyDataInit:
-  ldr r4, [r2, r3]
-  str r4, [r0, r3]
-  adds r3, r3, #4
-
-LoopCopyDataInit:
-  adds r4, r0, r3
-  cmp r4, r1
-  bcc CopyDataInit
-
+  COPY_SECTION _sdata, _edata, _sidata
 /* Zero fill the bss segment. */
-  ldr r2, =_sbss
-  ldr r4, =_ebss
-  movs r3, #0
-  b LoopFillZerobss
-
-FillZerobss:
-  str  r3, [r2]
-  adds r2, r2, #4
-
-LoopFillZerobss:
-  cmp r2, r4
-  bcc FillZerobss
+  ZERO_SECTION _sbss, _ebss
 
 /* NomadOS 新增：初始化 ../memory.hpp 放置宏对应的 CCMRAM 段（.bss.ram_noinit 不清零）。 */
-  ldr r0, =__ccmram_code_start
-  ldr r1, =__ccmram_code_end
-  ldr r2, =__ccmram_code_load
-CopyCcmram:
-  cmp r0, r1
-  bcs CopyCcmramDone
-  ldr r3, [r2], #4
-  str r3, [r0], #4
-  b CopyCcmram
-CopyCcmramDone:
-  movs r3, #0
-  ldr r0, =__ccmram_bss_start
-  ldr r1, =__ccmram_bss_end
-ZeroCcmram:
-  cmp r0, r1
-  bcs ZeroCcmramDone
-  str r3, [r0], #4
-  b ZeroCcmram
-ZeroCcmramDone:
+  COPY_SECTION __ccmram_code_start, __ccmram_code_end, __ccmram_code_load
+  COPY_SECTION __ccmram_data_start, __ccmram_data_end, __ccmram_data_load
+  ZERO_SECTION __ccmram_bss_start,  __ccmram_bss_end
 
 /* NomadOS 改动：此处不调用 __libc_init_array，直接进入框架 main()。 */
   bl main

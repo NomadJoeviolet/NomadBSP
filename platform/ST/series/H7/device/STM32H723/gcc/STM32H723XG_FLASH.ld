@@ -179,6 +179,34 @@ SECTIONS
     . = ALIGN(4);
   } >FLASH
 
+  /* NomadOS 新增：../memory.hpp 专用带初值段（置于通配 .data* 之前，避免被 DTCMRAM 收走）。 */
+  .data.ram_d1 : ALIGN(4)
+  {
+    __ram_d1_data_start = .;
+    *(.data.ram_d1 .data.ram_d1.*)
+    . = ALIGN(4);
+    __ram_d1_data_end = .;
+  } >RAM_D1 AT> FLASH
+  __ram_d1_data_load = LOADADDR(.data.ram_d1);
+
+  .data.ram_d2 : ALIGN(32)
+  {
+    __ram_d2_data_start = .;
+    *(.data.ram_d2 .data.ram_d2.*)
+    . = ALIGN(32);
+    __ram_d2_data_end = .;
+  } >RAM_D2 AT> FLASH
+  __ram_d2_data_load = LOADADDR(.data.ram_d2);
+
+  .data.ram_d3 : ALIGN(32)
+  {
+    __ram_d3_data_start = .;
+    *(.data.ram_d3 .data.ram_d3.*)
+    . = ALIGN(32);
+    __ram_d3_data_end = .;
+  } >RAM_D3 AT> FLASH
+  __ram_d3_data_load = LOADADDR(.data.ram_d3);
+
   /* used by the startup to initialize data */
   _sidata = LOADADDR(.data);
 
@@ -235,6 +263,14 @@ SECTIONS
     . = ALIGN(32);
     __ram_d2_bss_end = .;
   } >RAM_D2
+
+  .bss.ram_d3 (NOLOAD) : ALIGN(32)
+  {
+    __ram_d3_bss_start = .;
+    *(.bss.ram_d3 .bss.ram_d3.*)
+    . = ALIGN(32);
+    __ram_d3_bss_end = .;
+  } >RAM_D3
 
   .bss.ram_d3_noinit (NOLOAD) : ALIGN(4)
   {

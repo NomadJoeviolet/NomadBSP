@@ -66,6 +66,31 @@ defined in linker script */
  * @retval : None
 */
 
+.macro COPY_SECTION dst_start, dst_end, src_load
+  ldr r0, =\dst_start
+  ldr r1, =\dst_end
+  ldr r2, =\src_load
+1:
+  cmp r0, r1
+  bcs 2f
+  ldr r3, [r2], #4
+  str r3, [r0], #4
+  b 1b
+2:
+.endm
+
+.macro ZERO_SECTION dst_start, dst_end
+  movs r3, #0
+  ldr r0, =\dst_start
+  ldr r1, =\dst_end
+1:
+  cmp r0, r1
+  bcs 2f
+  str r3, [r0], #4
+  b 1b
+2:
+.endm
+
     .section  .text.Reset_Handler
   .weak  Reset_Handler
   .type  Reset_Handler, %function
@@ -78,69 +103,36 @@ Reset_Handler:
   bl  SystemInit
 
 /* Copy the data segment initializers from flash to SRAM */
-  ldr r0, =_sdata
-  ldr r1, =_edata
-  ldr r2, =_sidata
-  movs r3, #0
-  b LoopCopyDataInit
-
-CopyDataInit:
-  ldr r4, [r2, r3]
-  str r4, [r0, r3]
-  adds r3, r3, #4
-
-LoopCopyDataInit:
-  adds r4, r0, r3
-  cmp r4, r1
-  bcc CopyDataInit
+  COPY_SECTION _sdata, _edata, _sidata
 /* Zero fill the bss segment. */
-  ldr r2, =_sbss
-  ldr r4, =_ebss
-  movs r3, #0
-  b LoopFillZerobss
+  ZERO_SECTION _sbss, _ebss
 
-FillZerobss:
-  str  r3, [r2]
-  adds r2, r2, #4
+/* NomadOS 新增：初始化 ../memory.hpp 放置宏对应的段（RAM_D3 NOINIT 不触碰）。 */
+  COPY_SECTION __itcmram_code_start, __itcmram_code_end, __itcmram_code_load
+  COPY_SECTION __ram_d1_data_start,  __ram_d1_data_end,  __ram_d1_data_load
+  ZERO_SECTION __ram_d1_bss_start,   __ram_d1_bss_end
 
-LoopFillZerobss:
-  cmp r2, r4
-  bcc FillZerobss
-
-/* NomadOS 新增：初始化 memory.hpp 放置宏对应的段（RAM_D3 NOINIT 不处理）。 */
-  ldr r0, =__itcmram_code_start
-  ldr r1, =__itcmram_code_end
-  ldr r2, =__itcmram_code_load
-CopyItcm:
+/* RAM_D2 时钟复位后默认关闭：仅当 .data.ram_d2 或 .bss.ram_d2 非空时开启 SRAM1/SRAM2 时钟。 */
+  ldr r0, =__ram_d2_data_start
+  ldr r1, =__ram_d2_data_end
   cmp r0, r1
-  bcs CopyItcmDone
-  ldr r3, [r2], #4
-  str r3, [r0], #4
-  b CopyItcm
-CopyItcmDone:
-  movs r3, #0
-  ldr r0, =__ram_d1_bss_start
-  ldr r1, =__ram_d1_bss_end
-ZeroRamD1:
-  cmp r0, r1
-  bcs ZeroRamD1Done
-  str r3, [r0], #4
-  b ZeroRamD1
-ZeroRamD1Done:
-/* RAM_D2 时钟复位后关闭：先置 RCC_AHB2ENR.SRAM1EN|SRAM2EN 并回读，再清零。 */
-  ldr r0, =0x580244DC
-  ldr r1, [r0]
-  orr r1, r1, #0x60000000
-  str r1, [r0]
-  ldr r1, [r0]
+  bne EnableRamD2Clock
   ldr r0, =__ram_d2_bss_start
   ldr r1, =__ram_d2_bss_end
-ZeroRamD2:
   cmp r0, r1
-  bcs ZeroRamD2Done
-  str r3, [r0], #4
-  b ZeroRamD2
-ZeroRamD2Done:
+  beq InitRamD2Done
+EnableRamD2Clock:
+  ldr r2, =0x580244DC
+  ldr r3, [r2]
+  orr r3, r3, #0x60000000
+  str r3, [r2]
+  ldr r3, [r2]
+  COPY_SECTION __ram_d2_data_start,  __ram_d2_data_end,  __ram_d2_data_load
+  ZERO_SECTION __ram_d2_bss_start,   __ram_d2_bss_end
+InitRamD2Done:
+
+  COPY_SECTION __ram_d3_data_start,  __ram_d3_data_end,  __ram_d3_data_load
+  ZERO_SECTION __ram_d3_bss_start,   __ram_d3_bss_end
 
 /* NomadOS 改动：此处不再执行 Cube 原有的 bl __libc_init_array。
  * 直接进入 NomadOS/core/startup/main.cpp，由 os::start 接管后续启动。

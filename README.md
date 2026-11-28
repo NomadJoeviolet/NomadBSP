@@ -54,21 +54,27 @@ STM32 平台后端根据当前型号的 CMSIS 头文件与 HAL 模块启用状�
 
 ### 1. 显式内存段放置宏（`<memory.hpp>`）
 
-包含 `<BSP/bsp.hpp>` 后会自动引入当前芯片型号对应的 `memory.hpp`。在 STM32H723 等多域总线芯片上，普通 `DMA1`/`DMA2` 无法访问默认的 `DTCMRAM`，可通过段宏将缓冲区显式放置到可达 SRAM 区域：
+包含 `<BSP/bsp.hpp>` 后会自动引入当前芯片型号对应的 `memory.hpp`，宏名直接采用 `<MEMORY区域名>_<CODE|DATA|BSS|NOINIT>`。例如在 STM32H723 等多域总线芯片上，普通 `DMA1`/`DMA2` 无法访问默认的 `DTCMRAM`，可通过段宏将带初值或零初值缓冲显式放置到目标 SRAM 域：
 
 ```cpp
 #include <array>
 #include <cstdint>
 #include "BSP/bsp.hpp"
 
-// 放入 AXI SRAM (.bss.ram_d1)，复位时自动清零
-BSP_RAM_D1_BSS std::array<std::uint8_t, 1024> largeLogBuffer{};
+// 放入 AXI SRAM（分别对应 .data.ram_d1 与 .bss.ram_d1）
+RAM_D1_DATA std::array<std::uint8_t, 8> syncHeader{0xAA, 0x55, 0x01, 0x00};
+RAM_D1_BSS  std::array<std::uint8_t, 1024> largeLogBuffer{};
 
-// 放入 D2 SRAM (.bss.ram_d2)，自动按 32 字节 Cache 行对齐，供外设 DMA 收发使用
-BSP_RAM_D2_BSS std::array<std::uint8_t, 128> uartDmaRxBuffer{};
+// 放入 D2 SRAM（自动按 32 字节 D-Cache 行对齐，供 DMA1/DMA2 收发使用）
+RAM_D2_DATA std::array<std::uint8_t, 32> uartDmaTxTemplate{0xFE, 0x01};
+RAM_D2_BSS  std::array<std::uint8_t, 128> uartDmaRxBuffer{};
+
+// 放入 D3 SRAM4（_DATA/_BSS 按 32 字节对齐供 BDMA 使用；_NOINIT 跨软复位保留）
+RAM_D3_BSS    std::array<std::uint8_t, 64> lpuartBdmaRxBuffer{};
+RAM_D3_NOINIT std::uint32_t rebootFaultCode;
 
 // 放入 ITCMRAM 执行，复位时自动从 Flash 搬运，实现零等待取指
-BSP_ITCMRAM_CODE float fastControlStep(float error) {
+ITCMRAM_CODE float fastControlStep(float error) {
     return error * 12.5f;
 }
 ```

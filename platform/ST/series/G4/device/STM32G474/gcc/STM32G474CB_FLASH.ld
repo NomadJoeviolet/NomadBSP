@@ -106,6 +106,15 @@ SECTIONS
     . = ALIGN(4);
   } >FLASH
 
+  .data.ccmram : ALIGN(4)
+  {
+    __ccmram_data_start = .;
+    *(.data.ccmram .data.ccmram.*)
+    . = ALIGN(4);
+    __ccmram_data_end = .;
+  } >CCMRAM AT> FLASH
+  __ccmram_data_load = LOADADDR(.data.ccmram);
+
   _sidata = LOADADDR(.data);
 
   .data :
