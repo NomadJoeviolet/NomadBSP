@@ -15,14 +15,32 @@ function(bsp_resolve_device_toolchain_files device_dir startup_stem layout_stem 
     endif()
 
     cmake_path(SET resolved_startup NORMALIZE "${device_dir}/${FIRMWARE_COMPILER_FAMILY}/${startup_stem}.s")
-    cmake_path(SET resolved_linker NORMALIZE "${device_dir}/${FIRMWARE_COMPILER_FAMILY}/${layout_stem}.${script_ext}")
     if(NOT EXISTS "${resolved_startup}")
         message(FATAL_ERROR
             "Device startup file is missing for '${FIRMWARE_COMPILER_FAMILY}': ${resolved_startup}")
     endif()
-    if(NOT EXISTS "${resolved_linker}")
+
+    # 链接脚本按 板卡目录 -> 业务 App/linker -> 芯片默认目录 顺序解析，允许业务项目定制分区布局。
+    set(linker_candidates)
+    if(DEFINED BSP_ACTIVE_BOARD_DIR)
+        list(APPEND linker_candidates "${BSP_ACTIVE_BOARD_DIR}/${FIRMWARE_COMPILER_FAMILY}/${layout_stem}.${script_ext}")
+    endif()
+    list(APPEND linker_candidates
+        "${CMAKE_SOURCE_DIR}/App/linker/${FIRMWARE_COMPILER_FAMILY}/${layout_stem}.${script_ext}"
+        "${device_dir}/${FIRMWARE_COMPILER_FAMILY}/${layout_stem}.${script_ext}")
+
+    set(resolved_linker "")
+    foreach(candidate IN LISTS linker_candidates)
+        cmake_path(SET normalized_candidate NORMALIZE "${candidate}")
+        if(EXISTS "${normalized_candidate}")
+            set(resolved_linker "${normalized_candidate}")
+            break()
+        endif()
+    endforeach()
+    if(NOT resolved_linker)
         message(FATAL_ERROR
-            "Device linker script is missing for '${FIRMWARE_COMPILER_FAMILY}': ${resolved_linker}")
+            "Device linker script '${layout_stem}.${script_ext}' is missing for '${FIRMWARE_COMPILER_FAMILY}'; "
+            "searched: ${linker_candidates}")
     endif()
 
     set(${out_startup} "${resolved_startup}" PARENT_SCOPE)

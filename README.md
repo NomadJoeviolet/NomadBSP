@@ -11,7 +11,7 @@ NomadBSP 对上层操作系统保持零代码依赖（不包含任何 `NomadOS` 
 
 ```text
 NomadBSP/
-├── board/                      # 内置标准参考板配置（如 dm_mc02_h723）
+├── board/                      # 内置标准参考板配置（如 dm_mc02_h723、stm32g474cbt6）
 │   └── <board_name>/
 │       ├── board.cmake         # 硬件事实声明（芯片、内核、FPU、启动与链接脚本词干）
 │       └── generated/          # CubeMX 原生生成目录（构建期只读接入）

@@ -71,19 +71,39 @@ target_compile_definitions(stm32cubemx INTERFACE
     BSP_CAN_AVAILABLE_MASK=${bsp_can_available_mask}
     BSP_FDCAN_AVAILABLE_MASK=${bsp_fdcan_available_mask})
 
-# HAL 与 OS 共享 SysTick 时，只让 Cube 中断源看到重命名；向量表仍指向框架的 SysTick 桥。
-set(bsp_systick_fallback 0)
-if(bsp_hal_timebase_systick)
-    set(bsp_systick_fallback 1)
-    foreach(source IN LISTS bsp_cube_irq_sources)
-        file(READ "${source}" irq_text)
-        if(irq_text MATCHES "void[ \t\r\n]+SysTick_Handler[ \t\r\n]*\\(")
+# Cube 默认可能生成空的 SVC_Handler / PendSV_Handler；若为空壳则自动改名避让 RTOS 强定义，
+# 若包含用户代码则在配置期报错拦截。HAL 与 OS 共享 SysTick 时同步将 Cube 的 SysTick_Handler 改名桥接。
+set(bsp_systick_fallback ${bsp_hal_timebase_systick})
+foreach(source IN LISTS bsp_cube_irq_sources)
+    file(READ "${source}" irq_text)
+    string(REGEX REPLACE "/\\*([^*]|\\*+[^*/])*\\*+/" " " irq_clean "${irq_text}")
+    string(REGEX REPLACE "//[^\r\n]*" " " irq_clean "${irq_clean}")
+
+    set(irq_renames)
+    foreach(rtos_handler IN ITEMS SVC_Handler PendSV_Handler)
+        if(irq_clean MATCHES "(^|[^A-Za-z0-9_])void[ \t\r\n]+${rtos_handler}[ \t\r\n]*\\(([ \t\r\n]*void)?[ \t\r\n]*\\)")
+            if(irq_clean MATCHES "(^|[^A-Za-z0-9_])void[ \t\r\n]+${rtos_handler}[ \t\r\n]*\\(([ \t\r\n]*void)?[ \t\r\n]*\\)[ \t\r\n]*\\{[ \t\r\n]*\\}")
+                list(APPEND irq_renames "${rtos_handler}=BSP_UnusedGenerated${rtos_handler}")
+            else()
+                message(FATAL_ERROR
+                    "Cube IRQ source '${source}' defines non-empty ${rtos_handler}; "
+                    "remove custom code because the RTOS kernel owns ${rtos_handler}")
+            endif()
+        endif()
+    endforeach()
+
+    if(bsp_hal_timebase_systick)
+        if(irq_clean MATCHES "(^|[^A-Za-z0-9_])void[ \t\r\n]+SysTick_Handler[ \t\r\n]*\\(")
             set(bsp_systick_fallback 0)
         endif()
+        list(APPEND irq_renames "SysTick_Handler=BSP_GeneratedSysTickHandler")
+    endif()
+
+    if(irq_renames)
         set_property(SOURCE "${source}" TARGET_DIRECTORY ${CMAKE_PROJECT_NAME}
-            APPEND PROPERTY COMPILE_DEFINITIONS SysTick_Handler=BSP_GeneratedSysTickHandler)
-    endforeach()
-endif()
+            APPEND PROPERTY COMPILE_DEFINITIONS ${irq_renames})
+    endif()
+endforeach()
 
 # 框架接管 main 与启动：精确剔除 Cube 的 main.c 和启动文件（兼容生成在根目录或 Core/Startup/），
 # 非 gcc 工具链额外剔除 Cube 为 newlib 生成的 syscalls.c / sysmem.c。
