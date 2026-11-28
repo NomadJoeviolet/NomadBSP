@@ -41,6 +41,7 @@ NomadBSP/
 - **禁止原生 RTOS 混入**：`cube.cmake` 在配置期扫描 `.ioc`，若误勾选 FreeRTOS / CMSIS-RTOS / ThreadX 会立即报错拦截，保证内核唯一归属 `NomadOS`。
 - **自动拆分初始化阶段**：`cube_split_main.cmake` 在 `build/` 目录内将 Cube 生成的 `main.c` 拆分为 `bsp::initCore()`（MPU、`HAL_Init`、系统时钟）和 `bsp::initPeripherals()`（`MX_*_Init` 外设段），原样保留所有 `USER CODE` 段，同时剔除 Cube 自带的 `main.c` 与启动文件。
 - **时基自动适配**：自动读取 `.ioc` 中的 `NVIC.TimeBaseIP`；若使用 TIMx 则零额外开销直通，若与 RTOS 共享 `SysTick` 则自动启用中断重命名桥接。
+- **已生成外设自动导出**：`cube.cmake` 自动扫描生成源码中的顶层 HAL 句柄定义（剔除注释与 `extern` 声明），导出平台中立的 `BSP_<PERIPH>_AVAILABLE_MASK`（`UART` / `USRT` / `SPI` / `I2C` / `CAN` / `FDCAN`），供 `NomadOS` 零配置自动开放对应受管端口。
 
 ### 3. 确定性内存布局与段放置宏
 芯片设备目录（如 `platform/ST/series/H7/device/STM32H723/`）提供接管后的启动文件、链接脚本与 `<memory.hpp>`：

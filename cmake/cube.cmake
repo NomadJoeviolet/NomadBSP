@@ -26,13 +26,50 @@ endif()
 set(BSP_HAL_TIMEBASE_SYSTICK ${bsp_hal_timebase_systick} CACHE INTERNAL "HAL SysTick selected by Cube IOC" FORCE)
 set(BSP_HAL_TIMEBASE_TIM_ID ${bsp_hal_timebase_tim_id} CACHE INTERNAL "HAL TIM timebase ID selected by Cube IOC" FORCE)
 
+file(GLOB bsp_cube_core_sources "${BSP_GENERATED_DIR}/${BSP_CUBE_CORE_DIR}/Src/*.c")
 file(GLOB bsp_cube_irq_sources "${BSP_GENERATED_DIR}/${BSP_CUBE_CORE_DIR}/Src/*_it.c")
-set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${BSP_IOC_FILE}" ${bsp_cube_irq_sources})
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${BSP_IOC_FILE}" ${bsp_cube_core_sources})
+
+# 扫描 Cube 生成源码中的顶层 HAL 句柄定义，导出平台中立的 BSP_*_AVAILABLE_MASK 供上层默认接管。
+set(bsp_cube_handles_text "")
+foreach(source IN LISTS bsp_cube_core_sources)
+    file(READ "${source}" source_text)
+    string(REGEX REPLACE "/\\*([^*]|\\*+[^*/])*\\*+/" " " source_text "${source_text}")
+    string(REGEX REPLACE "//[^\r\n]*" " " source_text "${source_text}")
+    string(APPEND bsp_cube_handles_text "\n${source_text}")
+endforeach()
+
+function(bsp_detect_handle_mask out_var handle_type handle_prefix max_id allow_bare_one)
+    set(mask 0)
+    foreach(id RANGE 1 ${max_id})
+        set(pattern "(^|[;{}\r\n])[ \t]*${handle_type}[ \t\r\n]+${handle_prefix}${id}[ \t\r\n]*[;=]")
+        if(allow_bare_one AND id EQUAL 1)
+            set(pattern "(^|[;{}\r\n])[ \t]*${handle_type}[ \t\r\n]+${handle_prefix}1?[ \t\r\n]*[;=]")
+        endif()
+        if(bsp_cube_handles_text MATCHES "${pattern}")
+            math(EXPR mask "${mask} | (1 << ${id})")
+        endif()
+    endforeach()
+    set(${out_var} "${mask}u" PARENT_SCOPE)
+endfunction()
+
+bsp_detect_handle_mask(bsp_uart_available_mask UART_HandleTypeDef huart 12 OFF)
+bsp_detect_handle_mask(bsp_usrt_available_mask USART_HandleTypeDef husart 12 OFF)
+bsp_detect_handle_mask(bsp_spi_available_mask SPI_HandleTypeDef hspi 6 OFF)
+bsp_detect_handle_mask(bsp_i2c_available_mask I2C_HandleTypeDef hi2c 6 OFF)
+bsp_detect_handle_mask(bsp_can_available_mask CAN_HandleTypeDef hcan 3 ON)
+bsp_detect_handle_mask(bsp_fdcan_available_mask FDCAN_HandleTypeDef hfdcan 3 OFF)
 
 add_subdirectory("${BSP_GENERATED_DIR}/cmake/stm32cubemx" "${CMAKE_BINARY_DIR}/stm32cubemx")
 target_compile_definitions(stm32cubemx INTERFACE
     BSP_HAL_TIMEBASE_SYSTICK=${bsp_hal_timebase_systick}
-    BSP_HAL_TIMEBASE_TIM_ID=${bsp_hal_timebase_tim_id})
+    BSP_HAL_TIMEBASE_TIM_ID=${bsp_hal_timebase_tim_id}
+    BSP_UART_AVAILABLE_MASK=${bsp_uart_available_mask}
+    BSP_USRT_AVAILABLE_MASK=${bsp_usrt_available_mask}
+    BSP_SPI_AVAILABLE_MASK=${bsp_spi_available_mask}
+    BSP_I2C_AVAILABLE_MASK=${bsp_i2c_available_mask}
+    BSP_CAN_AVAILABLE_MASK=${bsp_can_available_mask}
+    BSP_FDCAN_AVAILABLE_MASK=${bsp_fdcan_available_mask})
 
 # HAL 与 OS 共享 SysTick 时，只让 Cube 中断源看到重命名；向量表仍指向框架的 SysTick 桥。
 set(bsp_systick_fallback 0)
