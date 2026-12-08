@@ -1,50 +1,21 @@
-# 跨工具链芯片启动文件、链接脚本后缀映射与链接器参数下发。
-# board.cmake 只提供无后缀的词干（BSP_DEVICE_STARTUP / BSP_DEVICE_MEMORY_LAYOUT），
-# 具体文件位于 device/<芯片>/<FIRMWARE_COMPILER_FAMILY>/，内存布局以 gcc/*.ld 为唯一原型基准。
+# 跨平台启动文件、链接脚本与可选 memory.hpp 成套解析与下发。
+# FRAMEWORK（默认）：<device_dir>/<FIRMWARE_COMPILER_FAMILY>/ 与 <device_dir>/memory.hpp
+# BOARD：<BSP_BOARD_DIR>/<FIRMWARE_COMPILER_FAMILY>/（回退平台生成文件）与可选 <BSP_BOARD_DIR>/memory.hpp
 
-function(bsp_resolve_device_toolchain_files device_dir startup_stem layout_stem out_startup out_linker)
-    if(FIRMWARE_COMPILER_FAMILY STREQUAL "gcc")
-        set(script_ext ld)
-    elseif(FIRMWARE_COMPILER_FAMILY STREQUAL "armclang")
-        set(script_ext sct)
-    elseif(FIRMWARE_COMPILER_FAMILY STREQUAL "iar")
-        set(script_ext icf)
-    else()
-        message(FATAL_ERROR
-            "Unsupported compiler family '${FIRMWARE_COMPILER_FAMILY}' (toolchain='${FIRMWARE_TOOLCHAIN}')")
-    endif()
+set(BSP_STARTUP_LINKER_SOURCE FRAMEWORK CACHE STRING "Selected startup file and linker script source")
+set_property(CACHE BSP_STARTUP_LINKER_SOURCE PROPERTY STRINGS FRAMEWORK BOARD)
+if(NOT BSP_STARTUP_LINKER_SOURCE MATCHES "^(FRAMEWORK|BOARD)$")
+    message(FATAL_ERROR "BSP_STARTUP_LINKER_SOURCE must be FRAMEWORK or BOARD (got '${BSP_STARTUP_LINKER_SOURCE}')")
+endif()
 
-    cmake_path(SET resolved_startup NORMALIZE "${device_dir}/${FIRMWARE_COMPILER_FAMILY}/${startup_stem}.s")
-    if(NOT EXISTS "${resolved_startup}")
-        message(FATAL_ERROR
-            "Device startup file is missing for '${FIRMWARE_COMPILER_FAMILY}': ${resolved_startup}")
-    endif()
-
-    # 链接脚本按 板卡目录 -> 业务 App/linker -> 芯片默认目录 顺序解析，允许业务项目定制分区布局。
-    set(linker_candidates)
-    if(DEFINED BSP_ACTIVE_BOARD_DIR)
-        list(APPEND linker_candidates "${BSP_ACTIVE_BOARD_DIR}/${FIRMWARE_COMPILER_FAMILY}/${layout_stem}.${script_ext}")
-    endif()
-    list(APPEND linker_candidates
-        "${CMAKE_SOURCE_DIR}/App/linker/${FIRMWARE_COMPILER_FAMILY}/${layout_stem}.${script_ext}"
-        "${device_dir}/${FIRMWARE_COMPILER_FAMILY}/${layout_stem}.${script_ext}")
-
-    set(resolved_linker "")
-    foreach(candidate IN LISTS linker_candidates)
-        cmake_path(SET normalized_candidate NORMALIZE "${candidate}")
-        if(EXISTS "${normalized_candidate}")
-            set(resolved_linker "${normalized_candidate}")
-            break()
+function(_bsp_first_existing out_file)
+    foreach(candidate IN LISTS ARGN)
+        if(candidate AND EXISTS "${candidate}" AND NOT IS_DIRECTORY "${candidate}")
+            cmake_path(SET hit NORMALIZE "${candidate}")
+            set(${out_file} "${hit}" PARENT_SCOPE)
+            return()
         endif()
     endforeach()
-    if(NOT resolved_linker)
-        message(FATAL_ERROR
-            "Device linker script '${layout_stem}.${script_ext}' is missing for '${FIRMWARE_COMPILER_FAMILY}'; "
-            "searched: ${linker_candidates}")
-    endif()
-
-    set(${out_startup} "${resolved_startup}" PARENT_SCOPE)
-    set(${out_linker} "${resolved_linker}" PARENT_SCOPE)
 endfunction()
 
 function(bsp_target_link_script target linker_script map_file)
@@ -65,4 +36,57 @@ function(bsp_target_link_script target linker_script map_file)
         message(FATAL_ERROR "Linker script flags are not implemented for compiler '${CMAKE_C_COMPILER_ID}'")
     endif()
     set_property(TARGET ${target} APPEND PROPERTY LINK_DEPENDS "${linker_script}")
+endfunction()
+
+function(bsp_configure_target_layout target device_dir startup_stem layout_stem)
+    if(FIRMWARE_COMPILER_FAMILY STREQUAL "gcc")
+        set(ext ld)
+    elseif(FIRMWARE_COMPILER_FAMILY STREQUAL "armclang")
+        set(ext sct)
+    elseif(FIRMWARE_COMPILER_FAMILY STREQUAL "iar")
+        set(ext icf)
+    else()
+        message(FATAL_ERROR "Unsupported compiler family '${FIRMWARE_COMPILER_FAMILY}'")
+    endif()
+
+    if(BSP_STARTUP_LINKER_SOURCE STREQUAL "FRAMEWORK")
+        set(memory_dir "${device_dir}")
+        set(dir "${device_dir}/${FIRMWARE_COMPILER_FAMILY}")
+        set(startup_candidates "${dir}/${startup_stem}.s" "${dir}/${startup_stem}.S")
+        set(linker_candidates  "${dir}/${layout_stem}.${ext}")
+    else()
+        set(memory_dir "${BSP_BOARD_DIR}")
+        set(dir "${BSP_BOARD_DIR}/${FIRMWARE_COMPILER_FAMILY}")
+        file(GLOB _bsp_watch CONFIGURE_DEPENDS "${BSP_BOARD_DIR}/*" "${dir}/*")
+        set(gen_ld_in_board "")
+        if(BSP_GENERATED_LINKER_SCRIPT)
+            cmake_path(GET BSP_GENERATED_LINKER_SCRIPT FILENAME gen_ld_name)
+            set(gen_ld_in_board "${dir}/${gen_ld_name}")
+        endif()
+        set(startup_candidates "${dir}/${startup_stem}.s" "${dir}/${startup_stem}.S" "${BSP_GENERATED_STARTUP_FILE}")
+        set(linker_candidates  "${dir}/${layout_stem}.${ext}" "${gen_ld_in_board}" "${BSP_GENERATED_LINKER_SCRIPT}")
+    endif()
+
+    _bsp_first_existing(startup_file ${startup_candidates})
+    _bsp_first_existing(linker_script ${linker_candidates})
+    if(NOT startup_file OR NOT linker_script)
+        message(FATAL_ERROR "Missing startup/linker for '${FIRMWARE_COMPILER_FAMILY}' "
+            "(BSP_STARTUP_LINKER_SOURCE=${BSP_STARTUP_LINKER_SOURCE}); searched: ${startup_candidates} | ${linker_candidates}")
+    endif()
+
+    if(BSP_STARTUP_LINKER_SOURCE STREQUAL "BOARD" AND FIRMWARE_COMPILER_FAMILY STREQUAL "gcc")
+        set_property(SOURCE "${startup_file}" TARGET_DIRECTORY ${target}
+            APPEND PROPERTY COMPILE_DEFINITIONS "__libc_init_array=BSP_SkipEarlyCxxInit")
+    endif()
+
+    target_sources(${target} PRIVATE "${startup_file}")
+    bsp_target_link_script(${target} "${linker_script}" "${target}.map")
+    if(EXISTS "${memory_dir}/memory.hpp")
+        target_include_directories(${target} PRIVATE "${memory_dir}")
+        target_compile_definitions(${target} PRIVATE BSP_HAS_MEMORY_HPP)
+    endif()
+
+    cmake_path(RELATIVE_PATH startup_file BASE_DIRECTORY "${CMAKE_SOURCE_DIR}" OUTPUT_VARIABLE startup_rel)
+    cmake_path(RELATIVE_PATH linker_script BASE_DIRECTORY "${CMAKE_SOURCE_DIR}" OUTPUT_VARIABLE linker_rel)
+    message(STATUS "[BSP] layout=${BSP_STARTUP_LINKER_SOURCE} | startup=${startup_rel} | linker=${linker_rel}")
 endfunction()

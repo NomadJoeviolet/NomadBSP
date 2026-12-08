@@ -3,6 +3,7 @@
 extern "C" {
 void BSP_GeneratedCoreInit(void);
 void BSP_GeneratedPeripheralsInit(void);
+void BSP_SkipEarlyCxxInit(void) {}
 }
 
 namespace bsp {

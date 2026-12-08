@@ -18,7 +18,7 @@ NomadBSP/
 ├── cmake/
 │   ├── select_board.cmake      # 板卡优先级寻址（App/board/<name> 优先，回退至 BSP/board/<name>）与切板锁定
 │   ├── toolchain/              # 交叉编译工具链定义与切换保护（gcc-arm-none-eabi，预留 armclang / iar-arm）
-│   ├── linker.cmake            # 按编译器族解析芯片启动文件与链接脚本
+│   ├── linker.cmake            # 启动文件与链接脚本来源选择（FRAMEWORK / BOARD）及工具链解析
 │   ├── cube.cmake              # CubeMX 只读接入、RTOS 拦截、时基推导与外设可用掩码导出
 │   └── cube_split_main.cmake   # 构建期从 Cube main.c 自动派生 bsp_init.c
 ├── interface/                  # 跨厂商硬件接口契约（不依赖任何厂商 HAL 头）
@@ -122,6 +122,22 @@ set(BSP_CPU_FPU fpv5-d16)
 set(BSP_CPU_FLOAT_ABI hard)
 set(BSP_CPU_CORES 1)
 set(BSP_CPU_NVIC_PRIORITY_BITS 4)
+```
+
+启动文件、链接脚本与 `memory.hpp` 通过 `BSP_STARTUP_LINKER_SOURCE` 成套选择：
+
+- **`FRAMEWORK`（默认）**：成套使用 `platform/<厂商>/series/<系列>/device/<BSP_DEVICE>/` 下的 `memory.hpp` 及 `<编译器族>/` 启动文件与链接脚本；
+- **`BOARD`**：成套使用当前板卡目录（`App/board/<BSP_BOARD>` 优先于 `BSP/board/<BSP_BOARD>`）下可选的 `memory.hpp` 及 `<编译器族>/`（回退 `generated/`）启动文件与链接脚本。自定义链接脚本须保留 `NomadOS` 分阶段初始化表段（以 GNU `.ld` 为例，置于 `.rodata` 之后）：
+
+```ld
+  .nomados_init :
+  {
+    . = ALIGN(4);
+    __nomados_init_start = .;
+    KEEP(*(SORT_BY_NAME(.nomados_init.*)))
+    __nomados_init_end = .;
+    . = ALIGN(4);
+  } >FLASH
 ```
 
 ## 作为子模块引入

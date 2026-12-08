@@ -1,5 +1,5 @@
 # CubeMX 生成物只读接入。IOC 与全部生成物位于 BSP_GENERATED_DIR，只由 CubeMX 写入；
-# 框架在构建目录中派生 bsp_init.c，并用 device/<芯片>/<工具链>/ 的启动文件与链接脚本接管启动。
+# 框架在构建目录中派生 bsp_init.c，并导出原生启动文件与链接脚本路径供 BOARD 模式回退复用。
 if(NOT DEFINED BSP_CUBE_CORE_DIR)
     set(BSP_CUBE_CORE_DIR Core)
 endif()
@@ -139,6 +139,7 @@ foreach(source IN LISTS bsp_sources)
         math(EXPR bsp_removed_main "${bsp_removed_main} + 1")
     elseif(normalized IN_LIST bsp_cube_startup_candidates)
         math(EXPR bsp_removed_startup "${bsp_removed_startup} + 1")
+        set(bsp_cube_startup_file "${normalized}")
     elseif(NOT normalized IN_LIST bsp_cube_gnu_runtime)
         list(APPEND bsp_kept_sources "${source}")
     endif()
@@ -161,4 +162,15 @@ add_custom_command(OUTPUT "${bsp_init_source}"
 # 固件目标定义在根目录；派生规则经本目录的目标挂接。
 add_custom_target(bsp_init DEPENDS "${bsp_init_source}")
 add_dependencies(${CMAKE_PROJECT_NAME} bsp_init)
-target_sources(${CMAKE_PROJECT_NAME} PRIVATE "${bsp_init_source}" "${BSP_STARTUP_FILE}")
+target_sources(${CMAKE_PROJECT_NAME} PRIVATE "${bsp_init_source}")
+
+if(FIRMWARE_COMPILER_FAMILY STREQUAL "gcc")
+    set(BSP_GENERATED_STARTUP_FILE "${bsp_cube_startup_file}")
+    file(GLOB bsp_cube_flash_lds CONFIGURE_DEPENDS "${BSP_GENERATED_DIR}/*_FLASH.ld")
+    list(LENGTH bsp_cube_flash_lds bsp_cube_flash_ld_count)
+    if(EXISTS "${BSP_GENERATED_DIR}/${BSP_DEVICE_MEMORY_LAYOUT}.ld")
+        set(BSP_GENERATED_LINKER_SCRIPT "${BSP_GENERATED_DIR}/${BSP_DEVICE_MEMORY_LAYOUT}.ld")
+    elseif(bsp_cube_flash_ld_count EQUAL 1)
+        set(BSP_GENERATED_LINKER_SCRIPT "${bsp_cube_flash_lds}")
+    endif()
+endif()

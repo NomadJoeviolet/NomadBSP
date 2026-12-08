@@ -1,5 +1,6 @@
 #pragma once
 
+#include "BSP/interface/core/compiler.hpp"
 #include "BSP/interface/core/startup.hpp"
 #include "BSP/interface/types.hpp"
 
@@ -17,4 +18,6 @@
 #include "BSP/interface/peripheral/uart/uart_traits.hpp"
 #include "BSP/interface/peripheral/usrt/backend_concept.hpp"
 #include "BSP/interface/peripheral/usrt/usrt_traits.hpp"
+#ifdef BSP_HAS_MEMORY_HPP
 #include <memory.hpp>
+#endif
