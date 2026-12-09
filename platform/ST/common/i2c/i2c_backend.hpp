@@ -33,6 +33,8 @@ struct I2cSeqState {
     }
 };
 
+Status readConfig(const I2C_HandleTypeDef& handle, i2c::Config& config) noexcept;
+Status writeConfig(I2C_HandleTypeDef& handle, const i2c::Config& config) noexcept;
 bool i2cBusy(I2C_HandleTypeDef& handle) noexcept;
 i2c::ErrorFlags getError(I2C_HandleTypeDef& handle) noexcept;
 Status abort(I2C_HandleTypeDef& handle, I2cSeqState& seq) noexcept;
@@ -100,12 +102,19 @@ struct Backend<platform::Stm32Hal, SeriesT, Peripheral::I2c, PhysicalId> {
     static constexpr bool dma_supported = interrupt_supported && (BSP_ST_I2C_DMA_ENABLED == 1);
 
     using Status = bsp::Status;
+    using Configuration = i2c::Config;
     using Handler = i2c::Handler;
     using ErrorHandler = i2c::ErrorHandler;
     static constexpr std::size_t max_transfer_size = 65535;
 
     Backend() = delete;
 
+    [[nodiscard]] static Status readConfig(Configuration& config) noexcept {
+        return platform::st::detail::readConfig(nativeHandle(), config);
+    }
+    [[nodiscard]] static Status writeConfig(const Configuration& config) noexcept {
+        return platform::st::detail::writeConfig(nativeHandle(), config);
+    }
     [[nodiscard]] static bool busy() noexcept { return platform::st::detail::i2cBusy(nativeHandle()); }
     [[nodiscard]] static i2c::ErrorFlags getError() noexcept { return platform::st::detail::getError(nativeHandle()); }
     [[nodiscard]] static Status abort() noexcept { return platform::st::detail::abort(nativeHandle(), seq_); }

@@ -83,6 +83,32 @@ void clearI2cXferIsr(Handle& h) noexcept {
 
 } // namespace
 
+Status readConfig(const I2C_HandleTypeDef& handle, i2c::Config& config) noexcept {
+    if (handle.Instance == nullptr || handle.State == HAL_I2C_STATE_RESET) return Status::error;
+    if (handle.Init.AddressingMode == I2C_ADDRESSINGMODE_7BIT) config.addressing_mode = i2c::AddressMode::seven_bit;
+    else if (handle.Init.AddressingMode == I2C_ADDRESSINGMODE_10BIT) config.addressing_mode = i2c::AddressMode::ten_bit;
+    else return Status::error;
+    config.clock_hz = readI2cClockHz(handle);
+    return Status::ok;
+}
+
+Status writeConfig(I2C_HandleTypeDef& handle, const i2c::Config& config) noexcept {
+    if (handle.Instance == nullptr || handle.State == HAL_I2C_STATE_RESET) return Status::error;
+    if (i2cBusy(handle)) return Status::busy;
+    if (config.addressing_mode != i2c::AddressMode::seven_bit &&
+        config.addressing_mode != i2c::AddressMode::ten_bit) return Status::error;
+
+    const auto prev = handle.Init;
+    handle.Init.AddressingMode = config.addressing_mode == i2c::AddressMode::ten_bit
+        ? I2C_ADDRESSINGMODE_10BIT : I2C_ADDRESSINGMODE_7BIT;
+    if (!applyI2cClockHz(handle, config.clock_hz) || HAL_I2C_Init(&handle) != HAL_OK) {
+        handle.Init = prev;
+        (void)HAL_I2C_Init(&handle);
+        return Status::error;
+    }
+    return Status::ok;
+}
+
 bool i2cBusy(I2C_HandleTypeDef& handle) noexcept {
     const auto st = HAL_I2C_GetState(&handle);
     return st != HAL_I2C_STATE_READY && st != HAL_I2C_STATE_RESET;

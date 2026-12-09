@@ -35,6 +35,38 @@ enum class FrameType : std::uint8_t { data, remote };
 enum class FrameFormat : std::uint8_t { classic, fd, fd_brs };
 // 接收位置由框架定义，平台负责转换为底层常量；None 表示未选择或无效值。
 enum class RxLocation : std::uint8_t { None, FIFO0, FIFO1 };
+enum class OperatingMode : std::uint8_t {
+    normal,
+    restricted,
+    bus_monitoring,
+    internal_loopback,
+    external_loopback,
+};
+enum class FilterType : std::uint8_t { range, dual, mask };
+
+struct BitTiming {
+    std::uint16_t prescaler{1};
+    std::uint16_t time_seg1{2};
+    std::uint8_t time_seg2{2};
+    std::uint8_t sjw{1};
+};
+
+struct Config {
+    OperatingMode mode{OperatingMode::normal};
+    FrameFormat frame_format{FrameFormat::classic};
+    BitTiming nominal_timing{};
+    BitTiming data_timing{};
+    bool auto_retransmission{true};
+};
+
+struct Filter {
+    std::uint8_t index{0};
+    IdType id_type{IdType::standard};
+    FilterType type{FilterType::mask};
+    RxLocation location{RxLocation::FIFO0}; // None 表示禁用该过滤器槽位
+    std::uint32_t id1{0};
+    std::uint32_t id2{0};
+};
 
 // 只描述报文本身；不携带 SDK 句柄、硬件槽号或过滤器信息。
 struct FrameHeader {

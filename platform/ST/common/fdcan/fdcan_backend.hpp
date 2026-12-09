@@ -22,6 +22,9 @@ namespace bsp::platform::st {
 } // namespace bsp::platform::st
 
 namespace bsp::platform::st::detail {
+Status readConfig(const FDCAN_HandleTypeDef& handle, fdcan::Config& config) noexcept;
+Status writeConfig(FDCAN_HandleTypeDef& handle, bool& prepared, const fdcan::Config& config) noexcept;
+Status setFilter(FDCAN_HandleTypeDef& handle, bool& prepared, const fdcan::Filter& filter) noexcept;
 Status start(FDCAN_HandleTypeDef& handle, bool& prepared) noexcept;
 Status stop(FDCAN_HandleTypeDef& handle) noexcept;
 fdcan::ErrorFlags getError(const FDCAN_HandleTypeDef& handle) noexcept;
@@ -58,6 +61,8 @@ struct Backend<platform::Stm32Hal, SeriesT, Peripheral::Fdcan, PhysicalId> {
     static constexpr Peripheral peripheral = Peripheral::Fdcan;
     static constexpr PhysicalResourceKey physical_resource{PhysicalController::Fdcan, PhysicalId};
     using Status = bsp::Status;
+    using Configuration = fdcan::Config;
+    using Filter = fdcan::Filter;
     using TxHeader = fdcan::FrameHeader;
     using RxHeader = fdcan::FrameHeader;
     using Handler = fdcan::Handler;
@@ -65,6 +70,16 @@ struct Backend<platform::Stm32Hal, SeriesT, Peripheral::Fdcan, PhysicalId> {
     static constexpr std::size_t max_payload_size = 64;
 
     Backend() = delete;
+
+    [[nodiscard]] static Status readConfig(Configuration& config) noexcept {
+        return platform::st::detail::readConfig(nativeHandle(), config);
+    }
+    [[nodiscard]] static Status writeConfig(const Configuration& config) noexcept {
+        return platform::st::detail::writeConfig(nativeHandle(), prepared_, config);
+    }
+    [[nodiscard]] static Status setFilter(const Filter& filter) noexcept {
+        return platform::st::detail::setFilter(nativeHandle(), prepared_, filter);
+    }
 
     // HAL 初始化后、通知关闭时绑定非空处理函数。
     // 两个原生回调全部注册成功才替换处理函数；失败时调用方不得继续启动。

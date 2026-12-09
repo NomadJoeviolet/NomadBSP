@@ -12,18 +12,21 @@ namespace bsp::uart {
 
 // 按能力分层检查公共类型与操作；不依赖厂商 SDK，也不创建缓冲区或执行硬件操作。
 template <class T>
-concept UartConfigurationBackend = requires {
+concept UartConfigurationBackend = requires(const Config& input, Config& output) {
     requires T::peripheral == Peripheral::Uart;
     requires std::same_as<std::remove_cv_t<decltype(T::physical_resource)>, PhysicalResourceKey>;
     requires std::same_as<std::remove_cv_t<decltype(T::interrupt_supported)>, bool>;
     requires std::same_as<std::remove_cv_t<decltype(T::dma_supported)>, bool>;
     requires std::same_as<typename T::Status, bsp::Status>;
+    requires std::same_as<typename T::Configuration, Config>;
     requires std::same_as<typename T::Handler, void (*)()>;
     requires std::same_as<typename T::RxHandler, void (*)(RxEvent)>;
     requires std::same_as<typename T::ErrorHandler, void (*)(ErrorFlags)>;
     typename std::integral_constant<std::size_t, T::max_transfer_size>;
     requires T::max_transfer_size > 0;
 
+    { T::readConfig(output) } noexcept -> std::same_as<bsp::Status>;
+    { T::writeConfig(input) } noexcept -> std::same_as<bsp::Status>;
     { T::txBusy() } noexcept -> std::same_as<bool>;
     { T::rxBusy() } noexcept -> std::same_as<bool>;
     { T::getError() } noexcept -> std::same_as<ErrorFlags>;
@@ -49,7 +52,9 @@ concept UartInterruptBackend = UartBlockingBackend<T> && T::interrupt_supported 
     { T::receiveIT(destination, size) } noexcept -> std::same_as<bsp::Status>;
     { T::receiveToIdleIT(destination, size) } noexcept -> std::same_as<bsp::Status>;
     { T::bindTxCompleteHandler(handler) } noexcept -> std::same_as<bsp::Status>;
-    { T::bindRxEventHandler(rx_handler) } noexcept -> std::same_as<bsp::Status>;
+    { T::bindRxCompleteHandler(rx_handler) } noexcept -> std::same_as<bsp::Status>;
+    { T::bindRxHalfCompleteHandler(rx_handler) } noexcept -> std::same_as<bsp::Status>;
+    { T::bindRxIdleHandler(rx_handler) } noexcept -> std::same_as<bsp::Status>;
     { T::bindErrorHandler(error_handler) } noexcept -> std::same_as<bsp::Status>;
 };
 

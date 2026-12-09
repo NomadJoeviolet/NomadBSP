@@ -2,6 +2,7 @@
 
 #if BSP_ST_SPI_ENABLED
 
+#include <bit>
 #include <cstdint>
 #include "BSP/platform/ST/common/hal_status.hpp"
 #include "BSP/platform/ST/common/spi/spi_backend.hpp"
@@ -9,16 +10,23 @@
 namespace bsp::platform::st::detail {
 namespace {
 
-bool validMasterBase(const SPI_HandleTypeDef& h, bool use_dma, spi::FrameSize fs, std::uint16_t count) noexcept {
-    if (count == 0u || count > spiMaxFrames(h, use_dma, fs)) return false;
+bool validMasterMode(const SPI_HandleTypeDef& h) noexcept {
     const auto& init = h.Init;
-    if (init.Mode != SPI_MODE_MASTER || init.TIMode != SPI_TIMODE_DISABLE ||
-        init.CRCCalculation != SPI_CRCCALCULATION_DISABLE || init.NSS == SPI_NSS_HARD_INPUT) {
-        return false;
-    }
-    const bool halfword = (fs == spi::FrameSize::sixteen_bit);
-    return init.DataSize == (halfword ? SPI_DATASIZE_16BIT : SPI_DATASIZE_8BIT);
+    return h.Instance != nullptr && h.State != HAL_SPI_STATE_RESET &&
+           init.Mode == SPI_MODE_MASTER && init.TIMode == SPI_TIMODE_DISABLE &&
+           init.CRCCalculation == SPI_CRCCALCULATION_DISABLE && init.NSS != SPI_NSS_HARD_INPUT;
 }
+
+bool validMasterBase(const SPI_HandleTypeDef& h, bool use_dma, spi::FrameSize fs, std::uint16_t count) noexcept {
+    if (count == 0u || count > spiMaxFrames(h, use_dma, fs) || !validMasterMode(h)) return false;
+    const bool halfword = (fs == spi::FrameSize::sixteen_bit);
+    return h.Init.DataSize == (halfword ? SPI_DATASIZE_16BIT : SPI_DATASIZE_8BIT);
+}
+
+constexpr std::uint32_t kPrescalers[8]{
+    SPI_BAUDRATEPRESCALER_2,  SPI_BAUDRATEPRESCALER_4,  SPI_BAUDRATEPRESCALER_8,   SPI_BAUDRATEPRESCALER_16,
+    SPI_BAUDRATEPRESCALER_32, SPI_BAUDRATEPRESCALER_64, SPI_BAUDRATEPRESCALER_128, SPI_BAUDRATEPRESCALER_256,
+};
 
 bool validAlignedPtr(const void* p, spi::FrameSize fs) noexcept {
     return p != nullptr &&
@@ -67,6 +75,52 @@ Status finishDma(SPI_HandleTypeDef& handle, HAL_StatusTypeDef hal_st) noexcept {
 #endif
 
 } // namespace
+
+Status readConfig(const SPI_HandleTypeDef& handle, spi::Config& config) noexcept {
+    if (!validMasterMode(handle)) return Status::error;
+    const auto& init = handle.Init;
+    if ((init.DataSize != SPI_DATASIZE_8BIT && init.DataSize != SPI_DATASIZE_16BIT) ||
+        (init.CLKPolarity != SPI_POLARITY_LOW && init.CLKPolarity != SPI_POLARITY_HIGH) ||
+        (init.CLKPhase != SPI_PHASE_1EDGE && init.CLKPhase != SPI_PHASE_2EDGE)) {
+        return Status::error;
+    }
+    std::uint16_t prescaler = 0u;
+    for (std::uint16_t i = 0; i < 8u; ++i) {
+        if (init.BaudRatePrescaler == kPrescalers[i]) { prescaler = static_cast<std::uint16_t>(2u << i); break; }
+    }
+    if (prescaler == 0u) return Status::error;
+
+    config = {
+        init.DataSize == SPI_DATASIZE_16BIT ? spi::FrameSize::sixteen_bit : spi::FrameSize::eight_bit,
+        init.CLKPolarity == SPI_POLARITY_HIGH ? spi::ClockPolarity::high : spi::ClockPolarity::low,
+        init.CLKPhase == SPI_PHASE_2EDGE ? spi::ClockPhase::second_edge : spi::ClockPhase::first_edge,
+        prescaler,
+    };
+    return Status::ok;
+}
+
+Status writeConfig(SPI_HandleTypeDef& handle, const spi::Config& config) noexcept {
+    if (!validMasterMode(handle)) return Status::error;
+    if (spiBusy(handle)) return Status::busy;
+    if ((config.frame_size != spi::FrameSize::eight_bit && config.frame_size != spi::FrameSize::sixteen_bit) ||
+        (config.clock_polarity != spi::ClockPolarity::low && config.clock_polarity != spi::ClockPolarity::high) ||
+        (config.clock_phase != spi::ClockPhase::first_edge && config.clock_phase != spi::ClockPhase::second_edge) ||
+        !std::has_single_bit(config.baud_prescaler) || config.baud_prescaler < 2u || config.baud_prescaler > 256u) {
+        return Status::error;
+    }
+
+    const auto prev = handle.Init;
+    handle.Init.DataSize = config.frame_size == spi::FrameSize::sixteen_bit ? SPI_DATASIZE_16BIT : SPI_DATASIZE_8BIT;
+    handle.Init.CLKPolarity = config.clock_polarity == spi::ClockPolarity::high ? SPI_POLARITY_HIGH : SPI_POLARITY_LOW;
+    handle.Init.CLKPhase = config.clock_phase == spi::ClockPhase::second_edge ? SPI_PHASE_2EDGE : SPI_PHASE_1EDGE;
+    handle.Init.BaudRatePrescaler = kPrescalers[std::countr_zero(config.baud_prescaler) - 1u];
+    if (HAL_SPI_Init(&handle) != HAL_OK) {
+        handle.Init = prev;
+        (void)HAL_SPI_Init(&handle);
+        return Status::error;
+    }
+    return Status::ok;
+}
 
 bool spiBusy(SPI_HandleTypeDef& handle) noexcept {
     const auto st = HAL_SPI_GetState(&handle);

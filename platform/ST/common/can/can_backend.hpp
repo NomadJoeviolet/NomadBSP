@@ -21,6 +21,9 @@ namespace bsp::platform::st {
 
 namespace bsp::platform::st::detail {
 
+Status readConfig(const CAN_HandleTypeDef& handle, can::Config& config) noexcept;
+Status writeConfig(CAN_HandleTypeDef& handle, bool& prepared, const can::Config& config) noexcept;
+Status setFilter(CAN_HandleTypeDef& handle, bool& prepared, const can::Filter& filter) noexcept;
 Status start(CAN_HandleTypeDef& handle, bool& prepared) noexcept;
 Status stop(CAN_HandleTypeDef& handle) noexcept;
 Status transmit(CAN_HandleTypeDef& handle, const can::FrameHeader& header, const std::uint8_t* data) noexcept;
@@ -54,6 +57,8 @@ struct Backend<platform::Stm32Hal, SeriesT, Peripheral::Can, PhysicalId> {
     static constexpr Peripheral peripheral = Peripheral::Can;
     static constexpr PhysicalResourceKey physical_resource{PhysicalController::Can, PhysicalId};
     using Status = bsp::Status;
+    using Configuration = can::Config;
+    using Filter = can::Filter;
     using TxHeader = can::FrameHeader;
     using RxHeader = can::FrameHeader;
     using Handler = can::Handler;
@@ -61,6 +66,16 @@ struct Backend<platform::Stm32Hal, SeriesT, Peripheral::Can, PhysicalId> {
     static constexpr std::size_t max_payload_size = 8;
 
     Backend() = delete;
+
+    [[nodiscard]] static Status readConfig(Configuration& config) noexcept {
+        return platform::st::detail::readConfig(nativeHandle(), config);
+    }
+    [[nodiscard]] static Status writeConfig(const Configuration& config) noexcept {
+        return platform::st::detail::writeConfig(nativeHandle(), prepared_, config);
+    }
+    [[nodiscard]] static Status setFilter(const Filter& filter) noexcept {
+        return platform::st::detail::setFilter(nativeHandle(), prepared_, filter);
+    }
 
     // HAL 初始化后、通知开启前绑定；任一绑定失败时，调用方不得继续启动。
     [[nodiscard]] static Status bindRxFifo0Handler(Handler handler) noexcept {

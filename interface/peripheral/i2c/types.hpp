@@ -30,6 +30,12 @@ struct Address {
 enum class AddressPolicy : std::uint8_t { standard_only, allow_reserved };
 enum class RegisterAddressSize : std::uint8_t { eight_bit = 1, sixteen_bit = 2 };
 
+struct Config {
+    AddressMode addressing_mode{AddressMode::seven_bit};
+    // 0 表示保持板级初始化已配置好的硬件时序不变；在按频率直接配置的控制器上可读写具体速率（Hz）。
+    std::uint32_t clock_hz{0};
+};
+
 enum class ErrorFlags : std::uint32_t {
     none             = 0u,
     nack             = 1u << 0,

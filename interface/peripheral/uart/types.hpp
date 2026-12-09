@@ -5,6 +5,16 @@
 
 namespace bsp::uart {
 
+enum class StopBits : std::uint8_t { one, two };
+enum class Parity : std::uint8_t { none, even, odd };
+
+// 固定 8 位有效数据字节（无校验对应硬件 8B，开启校验对应硬件 9B）；读写对称。
+struct Config {
+    std::uint32_t baud_rate{115200};
+    StopBits stop_bits{StopBits::one};
+    Parity parity{Parity::none};
+};
+
 enum class ErrorFlags : std::uint32_t {
     none = 0,
     parity = 1,

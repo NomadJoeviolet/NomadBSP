@@ -92,6 +92,147 @@ BSP_WEAK Status configureNotifications(FDCAN_HandleTypeDef& handle) noexcept {
 
 namespace bsp::platform::st::detail {
 
+Status readConfig(const FDCAN_HandleTypeDef& handle, fdcan::Config& config) noexcept {
+    if (handle.Instance == nullptr || HAL_FDCAN_GetState(&handle) == HAL_FDCAN_STATE_RESET) return Status::error;
+    const auto& init = handle.Init;
+
+    fdcan::OperatingMode mode{};
+    switch (init.Mode) {
+    case FDCAN_MODE_NORMAL:               mode = fdcan::OperatingMode::normal; break;
+    case FDCAN_MODE_RESTRICTED_OPERATION: mode = fdcan::OperatingMode::restricted; break;
+    case FDCAN_MODE_BUS_MONITORING:       mode = fdcan::OperatingMode::bus_monitoring; break;
+    case FDCAN_MODE_INTERNAL_LOOPBACK:    mode = fdcan::OperatingMode::internal_loopback; break;
+    case FDCAN_MODE_EXTERNAL_LOOPBACK:    mode = fdcan::OperatingMode::external_loopback; break;
+    default: return Status::error;
+    }
+
+    fdcan::FrameFormat format{};
+    switch (init.FrameFormat) {
+    case FDCAN_FRAME_CLASSIC:   format = fdcan::FrameFormat::classic; break;
+    case FDCAN_FRAME_FD_NO_BRS: format = fdcan::FrameFormat::fd; break;
+    case FDCAN_FRAME_FD_BRS:    format = fdcan::FrameFormat::fd_brs; break;
+    default: return Status::error;
+    }
+
+    config = {
+        mode,
+        format,
+        {
+            static_cast<std::uint16_t>(init.NominalPrescaler),
+            static_cast<std::uint16_t>(init.NominalTimeSeg1),
+            static_cast<std::uint8_t>(init.NominalTimeSeg2),
+            static_cast<std::uint8_t>(init.NominalSyncJumpWidth),
+        },
+        {
+            static_cast<std::uint16_t>(init.DataPrescaler),
+            static_cast<std::uint16_t>(init.DataTimeSeg1),
+            static_cast<std::uint8_t>(init.DataTimeSeg2),
+            static_cast<std::uint8_t>(init.DataSyncJumpWidth),
+        },
+        init.AutoRetransmission == ENABLE,
+    };
+    return Status::ok;
+}
+
+Status writeConfig(FDCAN_HandleTypeDef& handle, bool& prepared, const fdcan::Config& config) noexcept {
+    if (handle.Instance == nullptr) return Status::error;
+    if (const auto st = HAL_FDCAN_GetState(&handle); st != HAL_FDCAN_STATE_READY)
+        return st == HAL_FDCAN_STATE_RESET ? Status::error : Status::busy;
+
+    const auto& nt = config.nominal_timing;
+    const auto& dt = config.data_timing;
+    if (!IS_FDCAN_NOMINAL_PRESCALER(nt.prescaler) || !IS_FDCAN_NOMINAL_TSEG1(nt.time_seg1) ||
+        !IS_FDCAN_NOMINAL_TSEG2(nt.time_seg2) || !IS_FDCAN_NOMINAL_SJW(nt.sjw)) return Status::error;
+    if (config.frame_format == fdcan::FrameFormat::fd_brs &&
+        (!IS_FDCAN_DATA_PRESCALER(dt.prescaler) || !IS_FDCAN_DATA_TSEG1(dt.time_seg1) ||
+         !IS_FDCAN_DATA_TSEG2(dt.time_seg2) || !IS_FDCAN_DATA_SJW(dt.sjw))) return Status::error;
+
+    std::uint32_t mode{}, format{};
+    switch (config.mode) {
+    case fdcan::OperatingMode::normal:            mode = FDCAN_MODE_NORMAL; break;
+    case fdcan::OperatingMode::restricted:        mode = FDCAN_MODE_RESTRICTED_OPERATION; break;
+    case fdcan::OperatingMode::bus_monitoring:    mode = FDCAN_MODE_BUS_MONITORING; break;
+    case fdcan::OperatingMode::internal_loopback: mode = FDCAN_MODE_INTERNAL_LOOPBACK; break;
+    case fdcan::OperatingMode::external_loopback: mode = FDCAN_MODE_EXTERNAL_LOOPBACK; break;
+    default: return Status::error;
+    }
+    switch (config.frame_format) {
+    case fdcan::FrameFormat::classic: format = FDCAN_FRAME_CLASSIC; break;
+    case fdcan::FrameFormat::fd:      format = FDCAN_FRAME_FD_NO_BRS; break;
+    case fdcan::FrameFormat::fd_brs:  format = FDCAN_FRAME_FD_BRS; break;
+    default: return Status::error;
+    }
+
+    const auto prev = handle.Init;
+    handle.Init.Mode = mode;
+    handle.Init.FrameFormat = format;
+    handle.Init.AutoRetransmission = config.auto_retransmission ? ENABLE : DISABLE;
+    handle.Init.NominalPrescaler = nt.prescaler;
+    handle.Init.NominalTimeSeg1 = nt.time_seg1;
+    handle.Init.NominalTimeSeg2 = nt.time_seg2;
+    handle.Init.NominalSyncJumpWidth = nt.sjw;
+    if (format == FDCAN_FRAME_FD_BRS) {
+        handle.Init.DataPrescaler = dt.prescaler;
+        handle.Init.DataTimeSeg1 = dt.time_seg1;
+        handle.Init.DataTimeSeg2 = dt.time_seg2;
+        handle.Init.DataSyncJumpWidth = dt.sjw;
+    }
+    if (HAL_FDCAN_Init(&handle) != HAL_OK) {
+        handle.Init = prev;
+        (void)HAL_FDCAN_Init(&handle);
+        return Status::error;
+    }
+    prepared = false;
+    return Status::ok;
+}
+
+Status setFilter(FDCAN_HandleTypeDef& handle, bool& prepared, const fdcan::Filter& filter) noexcept {
+    if (handle.Instance == nullptr || handle.Init.TxFifoQueueMode != FDCAN_TX_FIFO_OPERATION) return Status::error;
+    if (const auto st = HAL_FDCAN_GetState(&handle); st != HAL_FDCAN_STATE_READY)
+        return st == HAL_FDCAN_STATE_RESET ? Status::error : Status::busy;
+
+    const bool std_id = (filter.id_type == fdcan::IdType::standard);
+    if (!std_id && filter.id_type != fdcan::IdType::extended) return Status::error;
+    const std::uint32_t max_id = std_id ? 0x7FFU : 0x1FFFFFFFU;
+    if (filter.index >= (std_id ? handle.Init.StdFiltersNbr : handle.Init.ExtFiltersNbr) ||
+        filter.id1 > max_id || filter.id2 > max_id) return Status::error;
+
+    std::uint32_t ftype{}, fcfg{};
+    switch (filter.type) {
+    case fdcan::FilterType::range: ftype = FDCAN_FILTER_RANGE; break;
+    case fdcan::FilterType::dual:  ftype = FDCAN_FILTER_DUAL; break;
+    case fdcan::FilterType::mask:  ftype = FDCAN_FILTER_MASK; break;
+    default: return Status::error;
+    }
+    switch (filter.location) {
+    case fdcan::RxLocation::None:  fcfg = FDCAN_FILTER_DISABLE; break;
+    case fdcan::RxLocation::FIFO0: fcfg = FDCAN_FILTER_TO_RXFIFO0; break;
+    case fdcan::RxLocation::FIFO1: fcfg = FDCAN_FILTER_TO_RXFIFO1; break;
+    default: return Status::error;
+    }
+    if (filter.location != fdcan::RxLocation::None &&
+        (fdcanRxCapacity(handle, filter.location) == 0U ||
+         (filter.type == fdcan::FilterType::range && filter.id1 > filter.id2))) {
+        return Status::error;
+    }
+
+    if (!prepared) {
+        if (HAL_FDCAN_ConfigGlobalFilter(&handle, FDCAN_REJECT, FDCAN_REJECT,
+                                         FDCAN_FILTER_REMOTE, FDCAN_FILTER_REMOTE) != HAL_OK) return Status::error;
+        if (const auto s = configureNotifications(handle); s != Status::ok) return s;
+        prepared = true;
+    }
+
+    FDCAN_FilterTypeDef native{};
+    native.IdType = std_id ? FDCAN_STANDARD_ID : FDCAN_EXTENDED_ID;
+    native.FilterIndex = filter.index;
+    native.FilterType = ftype;
+    native.FilterConfig = fcfg;
+    native.FilterID1 = filter.id1;
+    native.FilterID2 = filter.id2;
+    return statusOf(HAL_FDCAN_ConfigFilter(&handle, &native));
+}
+
 Status start(FDCAN_HandleTypeDef& handle, bool& prepared) noexcept {
     if (!prepared) {
         if (handle.Init.TxFifoQueueMode != FDCAN_TX_FIFO_OPERATION) return Status::error;

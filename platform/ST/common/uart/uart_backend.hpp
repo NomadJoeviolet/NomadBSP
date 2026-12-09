@@ -14,6 +14,8 @@
 
 namespace bsp::platform::st::detail {
 
+Status readConfig(const UART_HandleTypeDef& handle, uart::Config& config) noexcept;
+Status writeConfig(UART_HandleTypeDef& handle, const uart::Config& config) noexcept;
 Status transmitBlocking(UART_HandleTypeDef& handle, const std::uint8_t* data, std::uint16_t size, std::uint32_t timeout) noexcept;
 Status receiveBlocking(UART_HandleTypeDef& handle, std::uint8_t* data, std::uint16_t size, std::uint32_t timeout) noexcept;
 Status receiveToIdleBlocking(UART_HandleTypeDef& handle, std::uint8_t* data, std::uint16_t size,
@@ -23,7 +25,7 @@ Status receiveIT(UART_HandleTypeDef& handle, std::uint8_t* data, std::uint16_t s
 Status receiveToIdleIT(UART_HandleTypeDef& handle, std::uint8_t* data, std::uint16_t size) noexcept;
 Status transmitDMA(UART_HandleTypeDef& handle, const std::uint8_t* data, std::uint16_t size) noexcept;
 Status receiveDMA(UART_HandleTypeDef& handle, std::uint8_t* data, std::uint16_t size) noexcept;
-Status receiveToIdleDMA(UART_HandleTypeDef& handle, std::uint8_t* data, std::uint16_t size) noexcept;
+Status receiveToIdleDMA(UART_HandleTypeDef& handle, const std::uint8_t* data, std::uint16_t size) noexcept;
 bool txBusy(UART_HandleTypeDef& handle) noexcept;
 bool rxBusy(UART_HandleTypeDef& handle) noexcept;
 uart::ErrorFlags getError(UART_HandleTypeDef& handle) noexcept;
@@ -35,8 +37,8 @@ using NativeUartHandler = void (*)(UART_HandleTypeDef*);
 using NativeUartRxEventHandler = void (*)(UART_HandleTypeDef*, std::uint16_t);
 Status bindTxCompleteHandler(UART_HandleTypeDef& handle, NativeUartHandler handler) noexcept;
 Status bindErrorHandler(UART_HandleTypeDef& handle, NativeUartHandler handler) noexcept;
-Status bindRxEventHandlers(UART_HandleTypeDef& handle, NativeUartHandler complete,
-                           NativeUartHandler half, NativeUartRxEventHandler event) noexcept;
+Status bindRxCallback(UART_HandleTypeDef& handle, bool half, NativeUartHandler handler) noexcept;
+Status bindRxEventCallback(UART_HandleTypeDef& handle, NativeUartRxEventHandler event) noexcept;
 uart::RxEvent uartRxEvent(UART_HandleTypeDef& handle, std::uint16_t position) noexcept;
 
 } // namespace bsp::platform::st::detail
@@ -58,12 +60,20 @@ struct Backend<platform::Stm32Hal, SeriesT, Peripheral::Uart, PhysicalId> {
     static constexpr bool rx_it_single_frame_supported = false;
 
     using Status = bsp::Status;
+    using Configuration = uart::Config;
     using Handler = uart::Handler;
     using RxHandler = uart::RxHandler;
     using ErrorHandler = uart::ErrorHandler;
     static constexpr std::size_t max_transfer_size = 65535;
 
     Backend() = delete;
+
+    [[nodiscard]] static Status readConfig(Configuration& config) noexcept {
+        return platform::st::detail::readConfig(nativeHandle(), config);
+    }
+    [[nodiscard]] static Status writeConfig(const Configuration& config) noexcept {
+        return platform::st::detail::writeConfig(nativeHandle(), config);
+    }
 
     [[nodiscard]] static Status transmitBlocking(const std::uint8_t* data, std::uint16_t size, std::uint32_t timeout) noexcept {
         return platform::st::detail::transmitBlocking(nativeHandle(), data, size, timeout);
@@ -117,7 +127,7 @@ struct Backend<platform::Stm32Hal, SeriesT, Peripheral::Uart, PhysicalId> {
     [[nodiscard]] static Status abort() noexcept { return platform::st::detail::abort(nativeHandle()); }
 
 #if USE_HAL_UART_REGISTER_CALLBACKS == 1
-    // 调用方保证 HAL 已初始化、收发均空闲（通常在 init 阶段），且串行绑定非空处理函数。
+    // 调用方保证 HAL 已初始化、收发均空闲，且绑定非空处理函数串行进行。
     [[nodiscard]] static Status bindTxCompleteHandler(Handler handler) noexcept {
         if (handler == nullptr) return Status::error;
         const auto s = platform::st::detail::bindTxCompleteHandler(
@@ -125,22 +135,34 @@ struct Backend<platform::Stm32Hal, SeriesT, Peripheral::Uart, PhysicalId> {
         if (s == Status::ok) txCompleteHandler_ = handler;
         return s;
     }
-    [[nodiscard]] static Status bindRxEventHandler(RxHandler handler) noexcept {
+    [[nodiscard]] static Status bindRxCompleteHandler(RxHandler handler) noexcept {
         if (handler == nullptr) return Status::error;
-        const auto s = platform::st::detail::bindRxEventHandlers(
-            nativeHandle(),
+        auto s = platform::st::detail::bindRxCallback(
+            nativeHandle(), false,
             [](UART_HandleTypeDef* h) {
-                if (rxEventHandler_) rxEventHandler_({uart::RxEventType::complete, h->RxXferSize});
-            },
-            [](UART_HandleTypeDef* h) {
-                if (rxEventHandler_) {
-                    rxEventHandler_({uart::RxEventType::half, static_cast<std::uint16_t>(h->RxXferSize / 2U)});
-                }
-            },
-            [](UART_HandleTypeDef* h, std::uint16_t position) {
-                if (rxEventHandler_) rxEventHandler_(platform::st::detail::uartRxEvent(*h, position));
+                if (rxCompleteHandler_) rxCompleteHandler_({uart::RxEventType::complete, h->RxXferSize});
             });
-        if (s == Status::ok) rxEventHandler_ = handler;
+        if (s == Status::ok) s = ensureRxEventRegistered();
+        if (s == Status::ok) rxCompleteHandler_ = handler;
+        return s;
+    }
+    [[nodiscard]] static Status bindRxHalfCompleteHandler(RxHandler handler) noexcept {
+        if (handler == nullptr) return Status::error;
+        auto s = platform::st::detail::bindRxCallback(
+            nativeHandle(), true,
+            [](UART_HandleTypeDef* h) {
+                if (rxHalfCompleteHandler_) {
+                    rxHalfCompleteHandler_({uart::RxEventType::half, static_cast<std::uint16_t>(h->RxXferSize / 2U)});
+                }
+            });
+        if (s == Status::ok) s = ensureRxEventRegistered();
+        if (s == Status::ok) rxHalfCompleteHandler_ = handler;
+        return s;
+    }
+    [[nodiscard]] static Status bindRxIdleHandler(RxHandler handler) noexcept {
+        if (handler == nullptr) return Status::error;
+        const auto s = ensureRxEventRegistered();
+        if (s == Status::ok) rxIdleHandler_ = handler;
         return s;
     }
     [[nodiscard]] static Status bindErrorHandler(ErrorHandler handler) noexcept {
@@ -160,8 +182,27 @@ struct Backend<platform::Stm32Hal, SeriesT, Peripheral::Uart, PhysicalId> {
 private:
 #if USE_HAL_UART_REGISTER_CALLBACKS == 1
     inline static Handler txCompleteHandler_{};
-    inline static RxHandler rxEventHandler_{};
+    inline static RxHandler rxCompleteHandler_{};
+    inline static RxHandler rxHalfCompleteHandler_{};
+    inline static RxHandler rxIdleHandler_{};
     inline static ErrorHandler errorHandler_{};
+    inline static bool rxEventRegistered_{false};
+
+    [[nodiscard]] static Status ensureRxEventRegistered() noexcept {
+        if (rxEventRegistered_) return Status::ok;
+        const auto s = platform::st::detail::bindRxEventCallback(nativeHandle(), &onRxEvent);
+        if (s == Status::ok) rxEventRegistered_ = true;
+        return s;
+    }
+
+    static void onRxEvent(UART_HandleTypeDef* handle, std::uint16_t position) {
+        const auto event = platform::st::detail::uartRxEvent(*handle, position);
+        switch (event.type) {
+        case uart::RxEventType::complete: if (rxCompleteHandler_) rxCompleteHandler_(event); break;
+        case uart::RxEventType::half:     if (rxHalfCompleteHandler_) rxHalfCompleteHandler_(event); break;
+        case uart::RxEventType::idle:     if (rxIdleHandler_) rxIdleHandler_(event); break;
+        }
+    }
 #endif
 
     static UART_HandleTypeDef& nativeHandle() noexcept {

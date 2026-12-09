@@ -39,6 +39,107 @@ BSP_WEAK Status configureNotifications(CAN_HandleTypeDef& handle) noexcept {
 
 namespace bsp::platform::st::detail {
 
+Status readConfig(const CAN_HandleTypeDef& handle, can::Config& config) noexcept {
+    if (handle.Instance == nullptr || HAL_CAN_GetState(&handle) == HAL_CAN_STATE_RESET) return Status::error;
+    const auto& init = handle.Init;
+    can::OperatingMode mode{};
+    switch (init.Mode) {
+    case CAN_MODE_NORMAL:          mode = can::OperatingMode::normal; break;
+    case CAN_MODE_LOOPBACK:        mode = can::OperatingMode::loopback; break;
+    case CAN_MODE_SILENT:          mode = can::OperatingMode::silent; break;
+    case CAN_MODE_SILENT_LOOPBACK: mode = can::OperatingMode::silent_loopback; break;
+    default: return Status::error;
+    }
+    config = {
+        mode,
+        {
+            static_cast<std::uint16_t>(init.Prescaler),
+            static_cast<std::uint8_t>(((init.TimeSeg1 & CAN_BTR_TS1) >> CAN_BTR_TS1_Pos) + 1U),
+            static_cast<std::uint8_t>(((init.TimeSeg2 & CAN_BTR_TS2) >> CAN_BTR_TS2_Pos) + 1U),
+            static_cast<std::uint8_t>(((init.SyncJumpWidth & CAN_BTR_SJW) >> CAN_BTR_SJW_Pos) + 1U),
+        },
+        init.AutoRetransmission == ENABLE,
+    };
+    return Status::ok;
+}
+
+Status writeConfig(CAN_HandleTypeDef& handle, bool& prepared, const can::Config& config) noexcept {
+    if (handle.Instance == nullptr) return Status::error;
+    if (const auto st = HAL_CAN_GetState(&handle); st != HAL_CAN_STATE_READY)
+        return st == HAL_CAN_STATE_RESET ? Status::error : Status::busy;
+
+    const auto& t = config.timing;
+    if (t.prescaler < 1U || t.prescaler > 1024U || t.time_seg1 < 1U || t.time_seg1 > 16U ||
+        t.time_seg2 < 1U || t.time_seg2 > 8U || t.sjw < 1U || t.sjw > 4U) return Status::error;
+
+    std::uint32_t mode{};
+    switch (config.mode) {
+    case can::OperatingMode::normal:          mode = CAN_MODE_NORMAL; break;
+    case can::OperatingMode::loopback:        mode = CAN_MODE_LOOPBACK; break;
+    case can::OperatingMode::silent:          mode = CAN_MODE_SILENT; break;
+    case can::OperatingMode::silent_loopback: mode = CAN_MODE_SILENT_LOOPBACK; break;
+    default: return Status::error;
+    }
+
+    const auto prev = handle.Init;
+    handle.Init.Mode = mode;
+    handle.Init.Prescaler = t.prescaler;
+    handle.Init.TimeSeg1 = (static_cast<std::uint32_t>(t.time_seg1) - 1U) << CAN_BTR_TS1_Pos;
+    handle.Init.TimeSeg2 = (static_cast<std::uint32_t>(t.time_seg2) - 1U) << CAN_BTR_TS2_Pos;
+    handle.Init.SyncJumpWidth = (static_cast<std::uint32_t>(t.sjw) - 1U) << CAN_BTR_SJW_Pos;
+    handle.Init.AutoRetransmission = config.auto_retransmission ? ENABLE : DISABLE;
+    if (HAL_CAN_Init(&handle) != HAL_OK) {
+        handle.Init = prev;
+        (void)HAL_CAN_Init(&handle);
+        return Status::error;
+    }
+    prepared = false;
+    return Status::ok;
+}
+
+Status setFilter(CAN_HandleTypeDef& handle, bool& prepared, const can::Filter& filter) noexcept {
+    if (handle.Instance == nullptr) return Status::error;
+    if (const auto st = HAL_CAN_GetState(&handle); st != HAL_CAN_STATE_READY)
+        return st == HAL_CAN_STATE_RESET ? Status::error : Status::busy;
+
+    const auto banks = canFilterBanks(handle);
+    if (filter.index >= banks.count ||
+        (filter.type != can::FilterType::mask && filter.type != can::FilterType::list) ||
+        (filter.location != can::RxLocation::None && filter.location != can::RxLocation::FIFO0 &&
+         filter.location != can::RxLocation::FIFO1)) {
+        return Status::error;
+    }
+
+    std::uint32_t w1{}, w2{};
+    if (filter.id_type == can::IdType::standard && filter.id1 <= 0x7FFU && filter.id2 <= 0x7FFU) {
+        w1 = filter.id1 << 21U;
+        w2 = (filter.id2 << 21U) | (filter.type == can::FilterType::mask ? (1U << 2U) : 0U);
+    } else if (filter.id_type == can::IdType::extended && filter.id1 <= 0x1FFFFFFFU && filter.id2 <= 0x1FFFFFFFU) {
+        w1 = (filter.id1 << 3U) | (1U << 2U);
+        w2 = (filter.id2 << 3U) | (1U << 2U);
+    } else {
+        return Status::error;
+    }
+
+    if (!prepared) {
+        if (const auto s = configureNotifications(handle); s != Status::ok) return s;
+        prepared = true;
+    }
+
+    CAN_FilterTypeDef native{};
+    native.FilterBank = banks.first + filter.index;
+    native.SlaveStartFilterBank = banks.slave_start;
+    native.FilterMode = filter.type == can::FilterType::mask ? CAN_FILTERMODE_IDMASK : CAN_FILTERMODE_IDLIST;
+    native.FilterScale = CAN_FILTERSCALE_32BIT;
+    native.FilterFIFOAssignment = filter.location == can::RxLocation::FIFO1 ? CAN_FILTER_FIFO1 : CAN_FILTER_FIFO0;
+    native.FilterActivation = filter.location == can::RxLocation::None ? CAN_FILTER_DISABLE : CAN_FILTER_ENABLE;
+    native.FilterIdHigh = static_cast<std::uint16_t>(w1 >> 16U);
+    native.FilterIdLow = static_cast<std::uint16_t>(w1 & 0xFFFFU);
+    native.FilterMaskIdHigh = static_cast<std::uint16_t>(w2 >> 16U);
+    native.FilterMaskIdLow = static_cast<std::uint16_t>(w2 & 0xFFFFU);
+    return statusOf(HAL_CAN_ConfigFilter(&handle, &native));
+}
+
 Status start(CAN_HandleTypeDef& handle, bool& prepared) noexcept {
     if (!prepared) {
         auto status = configureFilters(handle);

@@ -4,6 +4,15 @@
 
 namespace bsp::usrt {
 
+enum class ClockPolarity : std::uint8_t { low, high };
+enum class ClockPhase : std::uint8_t { first_edge, second_edge };
+
+struct Config {
+    std::uint32_t baud_rate{115200};
+    ClockPolarity clock_polarity{ClockPolarity::low};
+    ClockPhase clock_phase{ClockPhase::first_edge};
+};
+
 enum class ErrorFlags : std::uint32_t {
     none     = 0u,
     parity   = 1u << 0,

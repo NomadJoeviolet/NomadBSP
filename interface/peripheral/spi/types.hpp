@@ -9,6 +9,15 @@ template <class T>
 concept Frame = std::same_as<T, std::uint8_t> || std::same_as<T, std::uint16_t>;
 
 enum class FrameSize : std::uint8_t { unsupported = 0, eight_bit = 8, sixteen_bit = 16 };
+enum class ClockPolarity : std::uint8_t { low, high };
+enum class ClockPhase : std::uint8_t { first_edge, second_edge };
+
+struct Config {
+    FrameSize frame_size{FrameSize::eight_bit};
+    ClockPolarity clock_polarity{ClockPolarity::low};
+    ClockPhase clock_phase{ClockPhase::first_edge};
+    std::uint16_t baud_prescaler{2};
+};
 
 enum class ErrorFlags : std::uint32_t {
     none         = 0u,

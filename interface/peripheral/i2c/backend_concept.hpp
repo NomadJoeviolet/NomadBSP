@@ -11,17 +11,20 @@
 namespace bsp::i2c {
 
 template <class T>
-concept I2cConfigurationBackend = requires {
+concept I2cConfigurationBackend = requires(Config& output, const Config& input) {
     requires T::peripheral == Peripheral::I2c;
     requires std::same_as<std::remove_cv_t<decltype(T::physical_resource)>, PhysicalResourceKey>;
     requires std::same_as<std::remove_cv_t<decltype(T::interrupt_supported)>, bool>;
     requires std::same_as<std::remove_cv_t<decltype(T::dma_supported)>, bool>;
     requires std::same_as<typename T::Status, bsp::Status>;
+    requires std::same_as<typename T::Configuration, Config>;
     requires std::same_as<typename T::Handler, Handler>;
     requires std::same_as<typename T::ErrorHandler, ErrorHandler>;
     typename std::integral_constant<std::size_t, T::max_transfer_size>;
     requires T::max_transfer_size > 0;
 
+    { T::readConfig(output) } noexcept -> std::same_as<bsp::Status>;
+    { T::writeConfig(input) } noexcept -> std::same_as<bsp::Status>;
     { T::busy() } noexcept -> std::same_as<bool>;
     { T::getError() } noexcept -> std::same_as<ErrorFlags>;
     { T::abort() } noexcept -> std::same_as<bsp::Status>;
