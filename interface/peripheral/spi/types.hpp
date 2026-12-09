@@ -5,33 +5,10 @@
 
 namespace bsp::spi {
 
-template<class T>
+template <class T>
 concept Frame = std::same_as<T, std::uint8_t> || std::same_as<T, std::uint16_t>;
 
-enum class Role : std::uint8_t { master, slave };
-enum class Direction : std::uint8_t { full_duplex, simplex_tx, simplex_rx, half_duplex };
 enum class FrameSize : std::uint8_t { unsupported = 0, eight_bit = 8, sixteen_bit = 16 };
-enum class ClockPolarity : std::uint8_t { low, high };
-enum class ClockPhase : std::uint8_t { first_edge, second_edge };
-enum class BitOrder : std::uint8_t { msb_first, lsb_first };
-enum class NssMode : std::uint8_t { soft, hard_output, hard_input };
-enum class SpeedSource : std::uint8_t { unknown, derived_sck_hz };
-
-struct Config {
-    Role role{Role::master};
-    Direction direction{Direction::full_duplex};
-    FrameSize frame_size{FrameSize::eight_bit};
-    ClockPolarity clock_polarity{ClockPolarity::low};
-    ClockPhase clock_phase{ClockPhase::first_edge};
-    BitOrder bit_order{BitOrder::msb_first};
-    NssMode nss_mode{NssMode::soft};
-    std::uint16_t baud_prescaler{};
-    bool ti_mode{false};
-    bool crc_enabled{false};
-    bool keep_io_state{true};
-    SpeedSource speed_source{SpeedSource::unknown};
-    std::uint32_t nominal_sck_hz{};
-};
 
 enum class ErrorFlags : std::uint32_t {
     none         = 0u,

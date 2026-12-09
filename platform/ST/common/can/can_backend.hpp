@@ -21,8 +21,6 @@ namespace bsp::platform::st {
 
 namespace bsp::platform::st::detail {
 
-Status readConfig(const CAN_HandleTypeDef& handle, can::Config& config) noexcept;
-Status writeConfig(CAN_HandleTypeDef& handle, const can::Config& config) noexcept;
 Status start(CAN_HandleTypeDef& handle, bool& prepared) noexcept;
 Status stop(CAN_HandleTypeDef& handle) noexcept;
 Status transmit(CAN_HandleTypeDef& handle, const can::FrameHeader& header, const std::uint8_t* data) noexcept;
@@ -56,7 +54,6 @@ struct Backend<platform::Stm32Hal, SeriesT, Peripheral::Can, PhysicalId> {
     static constexpr Peripheral peripheral = Peripheral::Can;
     static constexpr PhysicalResourceKey physical_resource{PhysicalController::Can, PhysicalId};
     using Status = bsp::Status;
-    using Configuration = can::Config;
     using TxHeader = can::FrameHeader;
     using RxHeader = can::FrameHeader;
     using Handler = can::Handler;
@@ -64,18 +61,6 @@ struct Backend<platform::Stm32Hal, SeriesT, Peripheral::Can, PhysicalId> {
     static constexpr std::size_t max_payload_size = 8;
 
     Backend() = delete;
-
-    // 时序来自 HAL Init，过滤形式来自硬件；不保存配置。
-    // filters 须覆盖本实例拥有的全部 bank，按硬件编号升序，包含未启用的组。
-    [[nodiscard]] static Status readConfig(Configuration& config) noexcept {
-        return platform::st::detail::readConfig(nativeHandle(), config);
-    }
-
-    // 只修改 mask/list，保留规则的原始位、位宽、启用状态及 FIFO。
-    // 调用方保证已完成首次准备、共享过滤区的控制器均已停止，且配置操作串行进行。
-    [[nodiscard]] static Status writeConfig(const Configuration& config) noexcept {
-        return platform::st::detail::writeConfig(nativeHandle(), config);
-    }
 
     // HAL 初始化后、通知开启前绑定；任一绑定失败时，调用方不得继续启动。
     [[nodiscard]] static Status bindRxFifo0Handler(Handler handler) noexcept {

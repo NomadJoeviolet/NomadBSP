@@ -17,7 +17,6 @@
 
 namespace bsp::platform::st::detail {
 
-Status readConfig(const SPI_HandleTypeDef& handle, spi::Config& config) noexcept;
 bool spiBusy(SPI_HandleTypeDef& handle) noexcept;
 spi::ErrorFlags getError(SPI_HandleTypeDef& handle) noexcept;
 
@@ -63,16 +62,12 @@ struct Backend<platform::Stm32Hal, SeriesT, Peripheral::Spi, PhysicalId> {
     static constexpr bool dma_supported = interrupt_supported && (BSP_ST_SPI_DMA_ENABLED == 1);
 
     using Status = bsp::Status;
-    using Configuration = spi::Config;
     using Handler = spi::Handler;
     using ErrorHandler = spi::ErrorHandler;
     static constexpr std::size_t max_transfer_size = 65535;
 
     Backend() = delete;
 
-    [[nodiscard]] static Status readConfig(Configuration& config) noexcept {
-        return platform::st::detail::readConfig(nativeHandle(), config);
-    }
     [[nodiscard]] static bool busy() noexcept { return platform::st::detail::spiBusy(nativeHandle()); }
     [[nodiscard]] static spi::ErrorFlags getError() noexcept { return platform::st::detail::getError(nativeHandle()); }
     [[nodiscard]] static Status abort() noexcept { return platform::st::detail::abort(nativeHandle()); }

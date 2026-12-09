@@ -9,23 +9,6 @@
 namespace bsp::platform::st::detail {
 namespace {
 
-std::uint16_t decodePrescaler(std::uint32_t raw) noexcept {
-    switch (raw) {
-#if defined(SPI_BAUDRATEPRESCALER_BYPASS)
-    case SPI_BAUDRATEPRESCALER_BYPASS: return 1u;
-#endif
-    case SPI_BAUDRATEPRESCALER_2:   return 2u;
-    case SPI_BAUDRATEPRESCALER_4:   return 4u;
-    case SPI_BAUDRATEPRESCALER_8:   return 8u;
-    case SPI_BAUDRATEPRESCALER_16:  return 16u;
-    case SPI_BAUDRATEPRESCALER_32:  return 32u;
-    case SPI_BAUDRATEPRESCALER_64:  return 64u;
-    case SPI_BAUDRATEPRESCALER_128: return 128u;
-    case SPI_BAUDRATEPRESCALER_256: return 256u;
-    default:                        return 0u;
-    }
-}
-
 bool validMasterBase(const SPI_HandleTypeDef& h, bool use_dma, spi::FrameSize fs, std::uint16_t count) noexcept {
     if (count == 0u || count > spiMaxFrames(h, use_dma, fs)) return false;
     const auto& init = h.Init;
@@ -84,62 +67,6 @@ Status finishDma(SPI_HandleTypeDef& handle, HAL_StatusTypeDef hal_st) noexcept {
 #endif
 
 } // namespace
-
-Status readConfig(const SPI_HandleTypeDef& handle, spi::Config& config) noexcept {
-    const auto& init = handle.Init;
-    spi::Config out{};
-
-    if (init.Mode == SPI_MODE_MASTER) out.role = spi::Role::master;
-    else if (init.Mode == SPI_MODE_SLAVE) out.role = spi::Role::slave;
-    else return Status::error;
-
-    if (init.Direction == SPI_DIRECTION_2LINES) out.direction = spi::Direction::full_duplex;
-#if defined(SPI_DIRECTION_2LINES_TXONLY)
-    else if (init.Direction == SPI_DIRECTION_2LINES_TXONLY) out.direction = spi::Direction::simplex_tx;
-#endif
-    else if (init.Direction == SPI_DIRECTION_2LINES_RXONLY) out.direction = spi::Direction::simplex_rx;
-    else if (init.Direction == SPI_DIRECTION_1LINE) out.direction = spi::Direction::half_duplex;
-    else return Status::error;
-
-    if (init.DataSize == SPI_DATASIZE_8BIT) out.frame_size = spi::FrameSize::eight_bit;
-    else if (init.DataSize == SPI_DATASIZE_16BIT) out.frame_size = spi::FrameSize::sixteen_bit;
-    else out.frame_size = spi::FrameSize::unsupported;
-
-    if (init.CLKPolarity == SPI_POLARITY_LOW) out.clock_polarity = spi::ClockPolarity::low;
-    else if (init.CLKPolarity == SPI_POLARITY_HIGH) out.clock_polarity = spi::ClockPolarity::high;
-    else return Status::error;
-
-    if (init.CLKPhase == SPI_PHASE_1EDGE) out.clock_phase = spi::ClockPhase::first_edge;
-    else if (init.CLKPhase == SPI_PHASE_2EDGE) out.clock_phase = spi::ClockPhase::second_edge;
-    else return Status::error;
-
-    if (init.FirstBit == SPI_FIRSTBIT_MSB) out.bit_order = spi::BitOrder::msb_first;
-    else if (init.FirstBit == SPI_FIRSTBIT_LSB) out.bit_order = spi::BitOrder::lsb_first;
-    else return Status::error;
-
-    if (init.NSS == SPI_NSS_SOFT) out.nss_mode = spi::NssMode::soft;
-    else if (init.NSS == SPI_NSS_HARD_OUTPUT) out.nss_mode = spi::NssMode::hard_output;
-    else if (init.NSS == SPI_NSS_HARD_INPUT) out.nss_mode = spi::NssMode::hard_input;
-    else return Status::error;
-
-    out.ti_mode = (init.TIMode != SPI_TIMODE_DISABLE);
-    out.crc_enabled = (init.CRCCalculation != SPI_CRCCALCULATION_DISABLE);
-#if defined(SPI_MASTER_KEEP_IO_STATE_ENABLE)
-    out.keep_io_state = (init.MasterKeepIOState == SPI_MASTER_KEEP_IO_STATE_ENABLE);
-#else
-    out.keep_io_state = true;
-#endif
-
-    out.baud_prescaler = decodePrescaler(init.BaudRatePrescaler);
-    const auto kernel_hz = spiClockHz(handle.Instance);
-    if (out.baud_prescaler != 0u && kernel_hz != 0u) {
-        out.speed_source = spi::SpeedSource::derived_sck_hz;
-        out.nominal_sck_hz = kernel_hz / out.baud_prescaler;
-    }
-
-    config = out;
-    return Status::ok;
-}
 
 bool spiBusy(SPI_HandleTypeDef& handle) noexcept {
     const auto st = HAL_SPI_GetState(&handle);

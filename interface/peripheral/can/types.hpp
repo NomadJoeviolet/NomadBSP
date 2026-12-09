@@ -1,7 +1,6 @@
 #pragma once
 
 #include <cstdint>
-#include <span>
 
 namespace bsp::can {
 
@@ -45,7 +44,7 @@ struct FrameHeader {
     FrameType frame_type{FrameType::data};
 };
 
-// 经典 CAN 只支持 0～8 字节；不依赖 HAL 或缓冲区。
+// 经典 CAN 只支持 0～8 字节；不依赖厂商 SDK 或缓冲区。
 [[nodiscard]] constexpr bool isValidCanFrame(const FrameHeader& header) noexcept {
     switch (header.id_type) {
     case IdType::standard: if (header.id > 0x7FFU) return false; break;
@@ -55,25 +54,6 @@ struct FrameHeader {
     return (header.frame_type == FrameType::data || header.frame_type == FrameType::remote) &&
            header.length <= 8U;
 }
-
-// bitrate 单位为 bit/s；段 1、段 2 和 SJW 的单位为时间量子 TQ。
-// 同步段固定为 1 TQ；平台结合实际输入时钟读回波特率，默认零值不代表有效配置。
-struct BitTiming {
-    std::uint32_t bitrate{};
-    std::uint32_t time_seg1{};
-    std::uint32_t time_seg2{};
-    std::uint32_t sjw{};
-};
-
-// 只描述过滤形式；平台从硬件读取完整规则，修改形式时保留其 ID 和接收目标。
-enum class FilterType { mask, list };
-
-struct Config {
-    BitTiming timing{};  // 只供 readConfig 输出，writeConfig 不使用。
-    // 每项对应本实例拥有的一个过滤器组，按硬件编号升序，包含禁用的组。
-    // 借用调用者的数组，Config 不拥有存储。
-    std::span<FilterType> filters{};
-};
 
 using Handler = void (*)();
 using ErrorHandler = void (*)(ErrorFlags);

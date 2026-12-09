@@ -19,21 +19,23 @@ namespace bsp::platform::st::detail {
 
 struct I2cSeqState {
     const std::uint8_t* tail{};
+    std::uint8_t* rx{};
+    std::uint16_t rx_size{};
     std::uint16_t dev{};
-    bool active{};
     bool dma{};
 
     void clear() noexcept {
         tail = nullptr;
+        rx = nullptr;
+        rx_size = 0u;
         dev = 0u;
-        active = false;
         dma = false;
     }
 };
 
-Status readConfig(const I2C_HandleTypeDef& handle, i2c::Config& config) noexcept;
 bool i2cBusy(I2C_HandleTypeDef& handle) noexcept;
 i2c::ErrorFlags getError(I2C_HandleTypeDef& handle) noexcept;
+Status abort(I2C_HandleTypeDef& handle, I2cSeqState& seq) noexcept;
 Status probeBlocking(I2C_HandleTypeDef& handle, i2c::Address address, std::uint32_t trials, std::uint32_t timeout) noexcept;
 
 Status writeBlocking(I2C_HandleTypeDef& handle, i2c::Address address,
@@ -57,10 +59,9 @@ Status writeRegisterIT(I2C_HandleTypeDef& handle, I2cSeqState& seq, i2c::Address
 Status readRegisterIT(I2C_HandleTypeDef& handle, I2cSeqState& seq, i2c::Address address,
                       std::uint16_t reg, i2c::RegisterAddressSize reg_size,
                       std::uint8_t* rx, std::uint16_t size) noexcept;
-Status writeSequentialFirstIT(I2C_HandleTypeDef& handle, I2cSeqState& seq,
-                              i2c::Address address, const std::uint8_t* tx, std::uint16_t size) noexcept;
-Status readSequentialLastIT(I2C_HandleTypeDef& handle, I2cSeqState& seq,
-                            i2c::Address address, std::uint8_t* rx, std::uint16_t size) noexcept;
+Status writeReadIT(I2C_HandleTypeDef& handle, I2cSeqState& seq, i2c::Address address,
+                   const std::uint8_t* tx, std::uint16_t tx_size,
+                   std::uint8_t* rx, std::uint16_t rx_size) noexcept;
 
 Status writeDMA(I2C_HandleTypeDef& handle, I2cSeqState& seq, i2c::Address address,
                 const std::uint8_t* tx, std::uint16_t size, i2c::AddressPolicy policy) noexcept;
@@ -72,17 +73,13 @@ Status writeRegisterDMA(I2C_HandleTypeDef& handle, I2cSeqState& seq, i2c::Addres
 Status readRegisterDMA(I2C_HandleTypeDef& handle, I2cSeqState& seq, i2c::Address address,
                        std::uint16_t reg, i2c::RegisterAddressSize reg_size,
                        std::uint8_t* rx, std::uint16_t size) noexcept;
-Status writeSequentialFirstDMA(I2C_HandleTypeDef& handle, I2cSeqState& seq,
-                               i2c::Address address, const std::uint8_t* tx, std::uint16_t size) noexcept;
-Status readSequentialLastDMA(I2C_HandleTypeDef& handle, I2cSeqState& seq,
-                             i2c::Address address, std::uint8_t* rx, std::uint16_t size) noexcept;
-
-Status abortIT(I2C_HandleTypeDef& handle, I2cSeqState& seq, i2c::Address address) noexcept;
+Status writeReadDMA(I2C_HandleTypeDef& handle, I2cSeqState& seq, i2c::Address address,
+                    const std::uint8_t* tx, std::uint16_t tx_size,
+                    std::uint8_t* rx, std::uint16_t rx_size) noexcept;
 
 using NativeI2cHandler = void (*)(I2C_HandleTypeDef*);
 Status bindCompleteHandlers(I2C_HandleTypeDef& handle, NativeI2cHandler master_tx, NativeI2cHandler other) noexcept;
 Status bindErrorHandler(I2C_HandleTypeDef& handle, NativeI2cHandler handler) noexcept;
-Status bindAbortHandler(I2C_HandleTypeDef& handle, NativeI2cHandler handler) noexcept;
 void handleMasterTxComplete(I2C_HandleTypeDef& handle, I2cSeqState& seq,
                             i2c::Handler on_complete, i2c::ErrorHandler on_error) noexcept;
 
@@ -90,7 +87,7 @@ void handleMasterTxComplete(I2C_HandleTypeDef& handle, I2cSeqState& seq,
 
 namespace bsp {
 
-template<class SeriesT, std::size_t PhysicalId>
+template <class SeriesT, std::size_t PhysicalId>
 struct Backend<platform::Stm32Hal, SeriesT, Peripheral::I2c, PhysicalId> {
     static_assert(std::same_as<SeriesT, platform::st::detail::ActiveSeries>,
                   "Backend series must match the selected STM32 HAL");
@@ -103,18 +100,15 @@ struct Backend<platform::Stm32Hal, SeriesT, Peripheral::I2c, PhysicalId> {
     static constexpr bool dma_supported = interrupt_supported && (BSP_ST_I2C_DMA_ENABLED == 1);
 
     using Status = bsp::Status;
-    using Configuration = i2c::Config;
     using Handler = i2c::Handler;
     using ErrorHandler = i2c::ErrorHandler;
     static constexpr std::size_t max_transfer_size = 65535;
 
     Backend() = delete;
 
-    [[nodiscard]] static Status readConfig(Configuration& config) noexcept {
-        return platform::st::detail::readConfig(nativeHandle(), config);
-    }
     [[nodiscard]] static bool busy() noexcept { return platform::st::detail::i2cBusy(nativeHandle()); }
     [[nodiscard]] static i2c::ErrorFlags getError() noexcept { return platform::st::detail::getError(nativeHandle()); }
+    [[nodiscard]] static Status abort() noexcept { return platform::st::detail::abort(nativeHandle(), seq_); }
 
     [[nodiscard]] static Status probeBlocking(i2c::Address address, std::uint32_t trials, std::uint32_t timeout) noexcept {
         return platform::st::detail::probeBlocking(nativeHandle(), address, trials, timeout);
@@ -164,13 +158,10 @@ struct Backend<platform::Stm32Hal, SeriesT, Peripheral::I2c, PhysicalId> {
         requires interrupt_supported {
         return platform::st::detail::readRegisterIT(nativeHandle(), seq_, address, reg, reg_size, rx, size);
     }
-    [[nodiscard]] static Status writeSequentialFirstIT(i2c::Address address, const std::uint8_t* tx, std::uint16_t size) noexcept
+    [[nodiscard]] static Status writeReadIT(i2c::Address address, const std::uint8_t* tx, std::uint16_t tx_size,
+                                            std::uint8_t* rx, std::uint16_t rx_size) noexcept
         requires interrupt_supported {
-        return platform::st::detail::writeSequentialFirstIT(nativeHandle(), seq_, address, tx, size);
-    }
-    [[nodiscard]] static Status readSequentialLastIT(i2c::Address address, std::uint8_t* rx, std::uint16_t size) noexcept
-        requires interrupt_supported {
-        return platform::st::detail::readSequentialLastIT(nativeHandle(), seq_, address, rx, size);
+        return platform::st::detail::writeReadIT(nativeHandle(), seq_, address, tx, tx_size, rx, rx_size);
     }
 
     [[nodiscard]] static Status writeDMA(i2c::Address address, const std::uint8_t* tx, std::uint16_t size,
@@ -195,18 +186,10 @@ struct Backend<platform::Stm32Hal, SeriesT, Peripheral::I2c, PhysicalId> {
         requires dma_supported {
         return platform::st::detail::readRegisterDMA(nativeHandle(), seq_, address, reg, reg_size, rx, size);
     }
-    [[nodiscard]] static Status writeSequentialFirstDMA(i2c::Address address, const std::uint8_t* tx, std::uint16_t size) noexcept
+    [[nodiscard]] static Status writeReadDMA(i2c::Address address, const std::uint8_t* tx, std::uint16_t tx_size,
+                                             std::uint8_t* rx, std::uint16_t rx_size) noexcept
         requires dma_supported {
-        return platform::st::detail::writeSequentialFirstDMA(nativeHandle(), seq_, address, tx, size);
-    }
-    [[nodiscard]] static Status readSequentialLastDMA(i2c::Address address, std::uint8_t* rx, std::uint16_t size) noexcept
-        requires dma_supported {
-        return platform::st::detail::readSequentialLastDMA(nativeHandle(), seq_, address, rx, size);
-    }
-
-    [[nodiscard]] static Status abortIT(i2c::Address address) noexcept
-        requires interrupt_supported {
-        return platform::st::detail::abortIT(nativeHandle(), seq_, address);
+        return platform::st::detail::writeReadDMA(nativeHandle(), seq_, address, tx, tx_size, rx, rx_size);
     }
 
 #if USE_HAL_I2C_REGISTER_CALLBACKS == 1
@@ -238,17 +221,6 @@ struct Backend<platform::Stm32Hal, SeriesT, Peripheral::I2c, PhysicalId> {
         if (s == Status::ok) errorHandler_ = handler;
         return s;
     }
-    [[nodiscard]] static Status bindAbortHandler(Handler handler) noexcept {
-        if (handler == nullptr) return Status::error;
-        const auto s = platform::st::detail::bindAbortHandler(
-            nativeHandle(),
-            [](I2C_HandleTypeDef*) {
-                seq_.clear();
-                if (abortHandler_) abortHandler_();
-            });
-        if (s == Status::ok) abortHandler_ = handler;
-        return s;
-    }
 #endif
 
 private:
@@ -256,7 +228,6 @@ private:
 #if USE_HAL_I2C_REGISTER_CALLBACKS == 1
     inline static Handler completeHandler_{};
     inline static ErrorHandler errorHandler_{};
-    inline static Handler abortHandler_{};
 #endif
 
     static I2C_HandleTypeDef& nativeHandle() noexcept {

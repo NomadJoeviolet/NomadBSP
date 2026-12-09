@@ -15,52 +15,6 @@ bool byteTransfer(const UART_HandleTypeDef& handle) noexcept {
 
 } // namespace
 
-Status readConfig(const UART_HandleTypeDef& handle, uart::Config& config) noexcept {
-    const auto& init = handle.Init;
-    uart::Config result{};
-    result.baud_rate = init.BaudRate;
-    switch (init.WordLength) {
-#if defined(UART_WORDLENGTH_7B)
-    case UART_WORDLENGTH_7B: result.data_bits = 7; break;
-#endif
-    case UART_WORDLENGTH_8B: result.data_bits = 8; break;
-    case UART_WORDLENGTH_9B: result.data_bits = 9; break;
-    default: return Status::error;
-    }
-    switch (init.Parity) {
-    case UART_PARITY_NONE: result.parity = uart::Parity::none; break;
-    case UART_PARITY_EVEN: result.parity = uart::Parity::even; --result.data_bits; break;
-    case UART_PARITY_ODD: result.parity = uart::Parity::odd; --result.data_bits; break;
-    default: return Status::error;
-    }
-    switch (init.StopBits) {
-#if defined(UART_STOPBITS_0_5)
-    case UART_STOPBITS_0_5: result.stop_bits = uart::StopBits::half; break;
-#endif
-    case UART_STOPBITS_1: result.stop_bits = uart::StopBits::one; break;
-#if defined(UART_STOPBITS_1_5)
-    case UART_STOPBITS_1_5: result.stop_bits = uart::StopBits::one_and_half; break;
-#endif
-    case UART_STOPBITS_2: result.stop_bits = uart::StopBits::two; break;
-    default: return Status::error;
-    }
-    switch (init.Mode) {
-    case UART_MODE_RX: result.direction = uart::Direction::rx; break;
-    case UART_MODE_TX: result.direction = uart::Direction::tx; break;
-    case UART_MODE_TX_RX: result.direction = uart::Direction::tx_rx; break;
-    default: return Status::error;
-    }
-    switch (init.HwFlowCtl) {
-    case UART_HWCONTROL_NONE: result.flow_control = uart::FlowControl::none; break;
-    case UART_HWCONTROL_RTS: result.flow_control = uart::FlowControl::rts; break;
-    case UART_HWCONTROL_CTS: result.flow_control = uart::FlowControl::cts; break;
-    case UART_HWCONTROL_RTS_CTS: result.flow_control = uart::FlowControl::rts_cts; break;
-    default: return Status::error;
-    }
-    config = result;
-    return Status::ok;
-}
-
 Status transmitBlocking(UART_HandleTypeDef& handle, const std::uint8_t* data,
                         std::uint16_t size, std::uint32_t timeout) noexcept {
     if (!byteTransfer(handle)) return Status::error;
@@ -176,16 +130,14 @@ Status bindErrorHandler(UART_HandleTypeDef& handle, NativeUartHandler handler) n
     return statusOf(HAL_UART_RegisterCallback(&handle, HAL_UART_ERROR_CB_ID, handler));
 }
 
-Status bindRxHandler(UART_HandleTypeDef& handle, bool half,
-                     NativeUartHandler handler, NativeUartRxEventHandler event) noexcept {
-    const auto id = half ? HAL_UART_RX_HALFCOMPLETE_CB_ID : HAL_UART_RX_COMPLETE_CB_ID;
-    const auto status = statusOf(HAL_UART_RegisterCallback(&handle, id, handler));
-    if (status != Status::ok) return status;
-    return statusOf(HAL_UART_RegisterRxEventCallback(&handle, event));
-}
-
-Status bindRxIdleHandler(UART_HandleTypeDef& handle, NativeUartRxEventHandler handler) noexcept {
-    return statusOf(HAL_UART_RegisterRxEventCallback(&handle, handler));
+Status bindRxEventHandlers(UART_HandleTypeDef& handle, NativeUartHandler complete,
+                           NativeUartHandler half, NativeUartRxEventHandler event) noexcept {
+    if (HAL_UART_RegisterCallback(&handle, HAL_UART_RX_COMPLETE_CB_ID, complete) != HAL_OK ||
+        HAL_UART_RegisterCallback(&handle, HAL_UART_RX_HALFCOMPLETE_CB_ID, half) != HAL_OK ||
+        HAL_UART_RegisterRxEventCallback(&handle, event) != HAL_OK) {
+        return Status::error;
+    }
+    return Status::ok;
 }
 
 uart::RxEvent uartRxEvent(UART_HandleTypeDef& handle, std::uint16_t position) noexcept {

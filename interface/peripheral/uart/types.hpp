@@ -5,21 +5,6 @@
 
 namespace bsp::uart {
 
-enum class StopBits : std::uint8_t { half, one, one_and_half, two };
-enum class Parity : std::uint8_t { none, even, odd };
-enum class Direction : std::uint8_t { rx, tx, tx_rx };
-enum class FlowControl : std::uint8_t { none, rts, cts, rts_cts };
-
-// 配置只从板级 HAL Init 读取；data_bits 不包含校验位。
-struct Config {
-    std::uint32_t baud_rate{};
-    std::uint8_t data_bits{};
-    StopBits stop_bits{StopBits::one};
-    Parity parity{Parity::none};
-    Direction direction{Direction::tx_rx};
-    FlowControl flow_control{FlowControl::none};
-};
-
 enum class ErrorFlags : std::uint32_t {
     none = 0,
     parity = 1,

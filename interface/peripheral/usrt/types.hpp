@@ -4,24 +4,6 @@
 
 namespace bsp::usrt {
 
-enum class StopBits : std::uint8_t { half, one, one_and_half, two };
-enum class Parity : std::uint8_t { none, even, odd };
-enum class Direction : std::uint8_t { rx, tx, tx_rx };
-enum class ClockPolarity : std::uint8_t { low, high };
-enum class ClockPhase : std::uint8_t { first_edge, second_edge };
-enum class LastBitClock : std::uint8_t { disable, enable };
-
-struct Config {
-    std::uint32_t baud_rate{};
-    std::uint8_t data_bits{};
-    StopBits stop_bits{StopBits::one};
-    Parity parity{Parity::none};
-    Direction direction{Direction::tx_rx};
-    ClockPolarity clock_polarity{ClockPolarity::low};
-    ClockPhase clock_phase{ClockPhase::first_edge};
-    LastBitClock last_bit_clock{LastBitClock::disable};
-};
-
 enum class ErrorFlags : std::uint32_t {
     none     = 0u,
     parity   = 1u << 0,

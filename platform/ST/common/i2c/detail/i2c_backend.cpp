@@ -44,22 +44,24 @@ bool prepareMemTransfer(const I2C_HandleTypeDef& h, i2c::Address address,
            prepareRegister(reg, reg_size, mem_size);
 }
 
-Status startSequentialFirst(I2C_HandleTypeDef& handle, I2cSeqState& seq, bool use_dma,
-                            i2c::Address address, const std::uint8_t* tx, std::uint16_t size) noexcept {
+Status startWriteRead(I2C_HandleTypeDef& handle, I2cSeqState& seq, bool use_dma,
+                      i2c::Address address, const std::uint8_t* tx, std::uint16_t tx_size,
+                      std::uint8_t* rx, std::uint16_t rx_size) noexcept {
     seq.clear();
     std::uint16_t dev{};
-    if (tx == nullptr || size == 0u || !prepareAddress(handle, address, i2c::AddressPolicy::standard_only, dev)) {
+    if (tx == nullptr || tx_size == 0u || rx == nullptr || rx_size == 0u ||
+        !prepareAddress(handle, address, i2c::AddressPolicy::standard_only, dev)) {
         return Status::error;
     }
-    const bool split = kI2cFirstFrame256Workaround && (size == 256u);
-    const std::uint16_t first_len = split ? 255u : size;
+    const bool split = kI2cFirstFrame256Workaround && (tx_size == 256u);
+    const std::uint16_t first_len = split ? 255u : tx_size;
     const std::uint32_t options = split ? I2C_FIRST_AND_NEXT_FRAME : I2C_FIRST_FRAME;
-    if (split) {
-        seq.tail = tx + 255u;
-        seq.dev = dev;
-        seq.active = true;
-        seq.dma = use_dma;
-    }
+    seq.tail = split ? (tx + 255u) : nullptr;
+    seq.rx = rx;
+    seq.rx_size = rx_size;
+    seq.dev = dev;
+    seq.dma = use_dma;
+
     Status st = Status::error;
     if (use_dma) {
 #if BSP_ST_I2C_DMA_ENABLED
@@ -72,28 +74,14 @@ Status startSequentialFirst(I2C_HandleTypeDef& handle, I2cSeqState& seq, bool us
     return st;
 }
 
-} // namespace
-
-Status readConfig(const I2C_HandleTypeDef& handle, i2c::Config& config) noexcept {
-    const auto& init = handle.Init;
-    i2c::Config out{};
-    if (init.AddressingMode == I2C_ADDRESSINGMODE_7BIT) {
-        out.addressing_mode = i2c::AddressMode::seven_bit;
-        out.own_address1 = static_cast<std::uint16_t>((init.OwnAddress1 >> 1u) & 0x7Fu);
-    } else if (init.AddressingMode == I2C_ADDRESSINGMODE_10BIT) {
-        out.addressing_mode = i2c::AddressMode::ten_bit;
-        out.own_address1 = static_cast<std::uint16_t>(init.OwnAddress1 & 0x3FFu);
-    } else {
-        return Status::error;
+template <class Handle>
+void clearI2cXferIsr(Handle& h) noexcept {
+    if constexpr (requires { h.XferISR = nullptr; }) {
+        h.XferISR = nullptr;
     }
-    if (init.NoStretchMode != I2C_NOSTRETCH_DISABLE && init.NoStretchMode != I2C_NOSTRETCH_ENABLE) return Status::error;
-    if (init.GeneralCallMode != I2C_GENERALCALL_DISABLE && init.GeneralCallMode != I2C_GENERALCALL_ENABLE) return Status::error;
-    out.slave_clock_stretching = (init.NoStretchMode == I2C_NOSTRETCH_DISABLE);
-    out.general_call_enabled = (init.GeneralCallMode == I2C_GENERALCALL_ENABLE);
-    readI2cSpeed(handle, out);
-    config = out;
-    return Status::ok;
 }
+
+} // namespace
 
 bool i2cBusy(I2C_HandleTypeDef& handle) noexcept {
     const auto st = HAL_I2C_GetState(&handle);
@@ -127,6 +115,53 @@ i2c::ErrorFlags getError(I2C_HandleTypeDef& handle) noexcept {
 #endif
     if ((native & ~known) != 0U)                  out |= i2c::ErrorFlags::other;
     return out;
+}
+
+Status abort(I2C_HandleTypeDef& handle, I2cSeqState& seq) noexcept {
+    if (handle.Instance == nullptr) return Status::error;
+    seq.clear();
+
+    // 先关闭 I2C 中断源与外设 DMA 请求，再同步终止活跃的 DMA 通道，确保返回后 DMA 绝不会再访问调用者栈缓冲。
+#if defined(I2C_IT_ERRI)
+    __HAL_I2C_DISABLE_IT(&handle, I2C_IT_ERRI | I2C_IT_TCI | I2C_IT_STOPI |
+                                  I2C_IT_NACKI | I2C_IT_ADDRI | I2C_IT_RXI | I2C_IT_TXI);
+    CLEAR_BIT(handle.Instance->CR1, I2C_CR1_TXDMAEN | I2C_CR1_RXDMAEN);
+#elif defined(I2C_IT_EVT)
+    __HAL_I2C_DISABLE_IT(&handle, I2C_IT_EVT | I2C_IT_BUF | I2C_IT_ERR);
+    CLEAR_BIT(handle.Instance->CR2, I2C_CR2_DMAEN | I2C_CR2_LAST);
+#endif
+
+#if BSP_ST_I2C_DMA_ENABLED
+    if (handle.hdmatx != nullptr) {
+        handle.hdmatx->XferAbortCallback = nullptr;
+        (void)HAL_DMA_Abort(handle.hdmatx);
+    }
+    if (handle.hdmarx != nullptr) {
+        handle.hdmarx->XferAbortCallback = nullptr;
+        (void)HAL_DMA_Abort(handle.hdmarx);
+    }
+#endif
+
+    // 翻转 PE 软件复位外设内部状态机（保留时序和地址配置），避免从机拉死 SCL 时 HAL_I2C_Master_Abort_IT 卡在 ABORT 态。
+    __HAL_I2C_DISABLE(&handle);
+    (void)READ_REG(handle.Instance->CR1);
+    (void)READ_REG(handle.Instance->CR1);
+    (void)READ_REG(handle.Instance->CR1);
+#if defined(I2C_CR2_NBYTES)
+    CLEAR_BIT(handle.Instance->CR2,
+              I2C_CR2_SADD | I2C_CR2_HEAD10R | I2C_CR2_NBYTES | I2C_CR2_RELOAD | I2C_CR2_RD_WRN);
+#endif
+    clearI2cXferIsr(handle);
+    __HAL_I2C_ENABLE(&handle);
+
+    handle.pBuffPtr = nullptr;
+    handle.XferCount = 0U;
+    handle.XferSize = 0U;
+    handle.PreviousState = 0U;
+    handle.Mode = HAL_I2C_MODE_NONE;
+    handle.State = HAL_I2C_STATE_READY;
+    __HAL_UNLOCK(&handle);
+    return Status::ok;
 }
 
 Status probeBlocking(I2C_HandleTypeDef& handle, i2c::Address address,
@@ -202,18 +237,10 @@ Status readRegisterIT(I2C_HandleTypeDef& handle, I2cSeqState& seq, i2c::Address 
     return statusOf(HAL_I2C_Mem_Read_IT(&handle, dev, reg, mem_size, rx, size));
 }
 
-Status writeSequentialFirstIT(I2C_HandleTypeDef& handle, I2cSeqState& seq,
-                              i2c::Address address, const std::uint8_t* tx, std::uint16_t size) noexcept {
-    return startSequentialFirst(handle, seq, false, address, tx, size);
-}
-
-Status readSequentialLastIT(I2C_HandleTypeDef& handle, I2cSeqState& seq,
-                            i2c::Address address, std::uint8_t* rx, std::uint16_t size) noexcept {
-    seq.clear();
-    std::uint16_t dev{};
-    if (rx == nullptr || size == 0u || !prepareAddress(handle, address, i2c::AddressPolicy::standard_only, dev))
-        return Status::error;
-    return statusOf(HAL_I2C_Master_Seq_Receive_IT(&handle, dev, rx, size, I2C_LAST_FRAME));
+Status writeReadIT(I2C_HandleTypeDef& handle, I2cSeqState& seq, i2c::Address address,
+                   const std::uint8_t* tx, std::uint16_t tx_size,
+                   std::uint8_t* rx, std::uint16_t rx_size) noexcept {
+    return startWriteRead(handle, seq, false, address, tx, tx_size, rx, rx_size);
 }
 
 #if BSP_ST_I2C_DMA_ENABLED
@@ -255,28 +282,13 @@ Status readRegisterDMA(I2C_HandleTypeDef& handle, I2cSeqState& seq, i2c::Address
     return statusOf(HAL_I2C_Mem_Read_DMA(&handle, dev, reg, mem_size, rx, size));
 }
 
-Status writeSequentialFirstDMA(I2C_HandleTypeDef& handle, I2cSeqState& seq,
-                               i2c::Address address, const std::uint8_t* tx, std::uint16_t size) noexcept {
+Status writeReadDMA(I2C_HandleTypeDef& handle, I2cSeqState& seq, i2c::Address address,
+                    const std::uint8_t* tx, std::uint16_t tx_size,
+                    std::uint8_t* rx, std::uint16_t rx_size) noexcept {
     if (!dmaNormalSupported(handle.hdmatx) || !dmaNormalSupported(handle.hdmarx)) return Status::error;
-    return startSequentialFirst(handle, seq, true, address, tx, size);
-}
-
-Status readSequentialLastDMA(I2C_HandleTypeDef& handle, I2cSeqState& seq,
-                             i2c::Address address, std::uint8_t* rx, std::uint16_t size) noexcept {
-    seq.clear();
-    std::uint16_t dev{};
-    if (rx == nullptr || size == 0u || !dmaNormalSupported(handle.hdmarx) ||
-        !prepareAddress(handle, address, i2c::AddressPolicy::standard_only, dev)) return Status::error;
-    return statusOf(HAL_I2C_Master_Seq_Receive_DMA(&handle, dev, rx, size, I2C_LAST_FRAME));
+    return startWriteRead(handle, seq, true, address, tx, tx_size, rx, rx_size);
 }
 #endif
-
-Status abortIT(I2C_HandleTypeDef& handle, I2cSeqState& seq, i2c::Address address) noexcept {
-    seq.clear();
-    std::uint16_t dev{};
-    if (!prepareAddress(handle, address, i2c::AddressPolicy::allow_reserved, dev)) return Status::error;
-    return statusOf(HAL_I2C_Master_Abort_IT(&handle, dev));
-}
 
 #if USE_HAL_I2C_REGISTER_CALLBACKS == 1
 Status bindCompleteHandlers(I2C_HandleTypeDef& handle, NativeI2cHandler master_tx, NativeI2cHandler other) noexcept {
@@ -293,24 +305,42 @@ Status bindErrorHandler(I2C_HandleTypeDef& handle, NativeI2cHandler handler) noe
     return statusOf(HAL_I2C_RegisterCallback(&handle, HAL_I2C_ERROR_CB_ID, handler));
 }
 
-Status bindAbortHandler(I2C_HandleTypeDef& handle, NativeI2cHandler handler) noexcept {
-    return statusOf(HAL_I2C_RegisterCallback(&handle, HAL_I2C_ABORT_CB_ID, handler));
-}
-
 void handleMasterTxComplete(I2C_HandleTypeDef& handle, I2cSeqState& seq,
                             i2c::Handler on_complete, i2c::ErrorHandler on_error) noexcept {
-    if (seq.active) {
-        const auto dev = seq.dev;
+    if (seq.tail != nullptr) {
         const auto* tail = seq.tail;
+        seq.tail = nullptr;
+        Status st = Status::error;
+        if (seq.dma) {
+#if BSP_ST_I2C_DMA_ENABLED
+            st = statusOf(HAL_I2C_Master_Seq_Transmit_DMA(&handle, seq.dev, const_cast<std::uint8_t*>(tail), 1u, I2C_LAST_FRAME_NO_STOP));
+#endif
+        } else {
+            st = statusOf(HAL_I2C_Master_Seq_Transmit_IT(&handle, seq.dev, const_cast<std::uint8_t*>(tail), 1u, I2C_LAST_FRAME_NO_STOP));
+        }
+        if (st != Status::ok) {
+            seq.clear();
+            if (on_error != nullptr) {
+                const auto errs = getError(handle);
+                on_error(errs != i2c::ErrorFlags::none ? errs : i2c::ErrorFlags::other);
+            }
+        }
+        return;
+    }
+
+    if (seq.rx != nullptr) {
+        const auto dev = seq.dev;
+        auto* rx = seq.rx;
+        const auto rx_size = seq.rx_size;
         const bool use_dma = seq.dma;
         seq.clear();
         Status st = Status::error;
         if (use_dma) {
 #if BSP_ST_I2C_DMA_ENABLED
-            st = statusOf(HAL_I2C_Master_Seq_Transmit_DMA(&handle, dev, const_cast<std::uint8_t*>(tail), 1u, I2C_LAST_FRAME_NO_STOP));
+            st = statusOf(HAL_I2C_Master_Seq_Receive_DMA(&handle, dev, rx, rx_size, I2C_LAST_FRAME));
 #endif
         } else {
-            st = statusOf(HAL_I2C_Master_Seq_Transmit_IT(&handle, dev, const_cast<std::uint8_t*>(tail), 1u, I2C_LAST_FRAME_NO_STOP));
+            st = statusOf(HAL_I2C_Master_Seq_Receive_IT(&handle, dev, rx, rx_size, I2C_LAST_FRAME));
         }
         if (st != Status::ok && on_error != nullptr) {
             const auto errs = getError(handle);
@@ -318,6 +348,7 @@ void handleMasterTxComplete(I2C_HandleTypeDef& handle, I2cSeqState& seq,
         }
         return;
     }
+
     if (on_complete != nullptr) on_complete();
 }
 #endif

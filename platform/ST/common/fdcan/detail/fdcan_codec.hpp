@@ -29,7 +29,7 @@ struct FdcanCodec {
         native.FDFormat = header.format == fdcan::FrameFormat::classic ? FDCAN_CLASSIC_CAN : FDCAN_FD_CAN;
         native.BitRateSwitch = header.format == fdcan::FrameFormat::fd_brs ? FDCAN_BRS_ON : FDCAN_BRS_OFF;
         native.ErrorStateIndicator = FDCAN_ESI_ACTIVE;
-        native.TxEventFifoControl = FDCAN_STORE_TX_EVENTS;//开启了发送产生的事件记录
+        native.TxEventFifoControl = FDCAN_NO_TX_EVENTS;
         return Status::ok;
     }
 

@@ -39,69 +39,6 @@ bool validExchange(const USART_HandleTypeDef& h, const std::uint8_t* tx,
 
 } // namespace
 
-Status readConfig(const USART_HandleTypeDef& handle, usrt::Config& config) noexcept {
-    if (!validSynchronousMaster(handle)) return Status::error;
-    const auto& init = handle.Init;
-    usrt::Config out{};
-    out.baud_rate = init.BaudRate;
-
-    switch (init.WordLength) {
-#if defined(USART_WORDLENGTH_7B)
-    case USART_WORDLENGTH_7B: out.data_bits = 7u; break;
-#endif
-    case USART_WORDLENGTH_8B: out.data_bits = 8u; break;
-    case USART_WORDLENGTH_9B: out.data_bits = 9u; break;
-    default: return Status::error;
-    }
-
-    switch (init.Parity) {
-    case USART_PARITY_NONE: out.parity = usrt::Parity::none; break;
-    case USART_PARITY_EVEN: out.parity = usrt::Parity::even; --out.data_bits; break;
-    case USART_PARITY_ODD:  out.parity = usrt::Parity::odd;  --out.data_bits; break;
-    default: return Status::error;
-    }
-
-    switch (init.StopBits) {
-#if defined(USART_STOPBITS_0_5)
-    case USART_STOPBITS_0_5: out.stop_bits = usrt::StopBits::half; break;
-#endif
-    case USART_STOPBITS_1: out.stop_bits = usrt::StopBits::one; break;
-#if defined(USART_STOPBITS_1_5)
-    case USART_STOPBITS_1_5: out.stop_bits = usrt::StopBits::one_and_half; break;
-#endif
-    case USART_STOPBITS_2: out.stop_bits = usrt::StopBits::two; break;
-    default: return Status::error;
-    }
-
-    switch (init.Mode) {
-    case USART_MODE_RX:    out.direction = usrt::Direction::rx; break;
-    case USART_MODE_TX:    out.direction = usrt::Direction::tx; break;
-    case USART_MODE_TX_RX: out.direction = usrt::Direction::tx_rx; break;
-    default: return Status::error;
-    }
-
-    switch (init.CLKPolarity) {
-    case USART_POLARITY_LOW:  out.clock_polarity = usrt::ClockPolarity::low; break;
-    case USART_POLARITY_HIGH: out.clock_polarity = usrt::ClockPolarity::high; break;
-    default: return Status::error;
-    }
-
-    switch (init.CLKPhase) {
-    case USART_PHASE_1EDGE: out.clock_phase = usrt::ClockPhase::first_edge; break;
-    case USART_PHASE_2EDGE: out.clock_phase = usrt::ClockPhase::second_edge; break;
-    default: return Status::error;
-    }
-
-    switch (init.CLKLastBit) {
-    case USART_LASTBIT_DISABLE: out.last_bit_clock = usrt::LastBitClock::disable; break;
-    case USART_LASTBIT_ENABLE:  out.last_bit_clock = usrt::LastBitClock::enable; break;
-    default: return Status::error;
-    }
-
-    config = out;
-    return Status::ok;
-}
-
 bool usrtBusy(USART_HandleTypeDef& handle) noexcept {
     const auto st = HAL_USART_GetState(&handle);
     return st != HAL_USART_STATE_READY && st != HAL_USART_STATE_RESET;

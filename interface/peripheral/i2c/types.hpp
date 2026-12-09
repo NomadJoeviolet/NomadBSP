@@ -29,16 +29,6 @@ struct Address {
 
 enum class AddressPolicy : std::uint8_t { standard_only, allow_reserved };
 enum class RegisterAddressSize : std::uint8_t { eight_bit = 1, sixteen_bit = 2 };
-enum class SpeedSource : std::uint8_t { unknown, configured_nominal };
-
-struct Config {
-    AddressMode addressing_mode{AddressMode::seven_bit};
-    std::uint16_t own_address1{};
-    bool slave_clock_stretching{true};
-    bool general_call_enabled{false};
-    SpeedSource speed_source{SpeedSource::unknown};
-    std::uint32_t nominal_bus_hz{};
-};
 
 enum class ErrorFlags : std::uint32_t {
     none             = 0u,

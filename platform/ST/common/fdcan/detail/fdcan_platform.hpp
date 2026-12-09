@@ -9,31 +9,7 @@
 
 namespace bsp::platform::st::detail {
 
-inline std::uint32_t fdcanClockHz(const FDCAN_HandleTypeDef&) noexcept {
-    if constexpr (SeriesTraits<ActiveSeries>::fdcan == FdcanArch::ccu) {
-#if defined(FDCAN_CCU)
-        const auto configuration = READ_REG(FDCAN_CCU->CCFG);
-        // BCC 为 0 时由自动校准产生时钟，本接口不推算该模式的瞬时频率。
-        if ((configuration & FDCANCCU_CCFG_BCC) == 0U) return 0U;
-        const auto encoded = (configuration & FDCANCCU_CCFG_CDIV) >> FDCANCCU_CCFG_CDIV_Pos;
-        const auto divisor = encoded == 0U ? 1U : 2U * encoded;
-        return HAL_RCCEx_GetPeriphCLKFreq(RCC_PERIPHCLK_FDCAN) / divisor;
-#else
-        return 0U;
-#endif
-    } else {
-#if defined(FDCAN_CONFIG)
-        const auto encoded = READ_BIT(FDCAN_CONFIG->CKDIV, FDCAN_CKDIV_PDIV)
-                             >> FDCAN_CKDIV_PDIV_Pos;
-        const auto divisor = encoded == 0U ? 1U : 2U * encoded;
-        return HAL_RCCEx_GetPeriphCLKFreq(RCC_PERIPHCLK_FDCAN) / divisor;
-#else
-        return 0U;
-#endif
-    }
-}
-
-template<class Handle>
+template <class Handle>
 inline std::uint32_t fdcanRxCapacity([[maybe_unused]] const Handle& handle,
                                      fdcan::RxLocation location) noexcept {
     if constexpr (SeriesTraits<ActiveSeries>::fdcan == FdcanArch::ccu) {
@@ -48,6 +24,17 @@ inline std::uint32_t fdcanRxCapacity([[maybe_unused]] const Handle& handle,
         case fdcan::RxLocation::FIFO1: return 3U;
         default: return 0U;
         }
+    }
+}
+
+template <class Handle>
+inline std::uint32_t fdcanTxBuffersMask([[maybe_unused]] const Handle& handle) noexcept {
+    if constexpr (SeriesTraits<ActiveSeries>::fdcan == FdcanArch::ccu) {
+        const std::uint32_t count = handle.Init.TxBuffersNbr + handle.Init.TxFifoQueueElmtsNbr;
+        if (count == 0U) return 0U;
+        return count >= 32U ? 0xFFFFFFFFU : ((std::uint32_t{1} << count) - 1U);
+    } else {
+        return FDCAN_TX_BUFFER0 | FDCAN_TX_BUFFER1 | FDCAN_TX_BUFFER2;
     }
 }
 

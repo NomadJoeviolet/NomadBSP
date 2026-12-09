@@ -16,7 +16,6 @@
 
 namespace bsp::platform::st::detail {
 
-Status readConfig(const USART_HandleTypeDef& handle, usrt::Config& config) noexcept;
 bool usrtBusy(USART_HandleTypeDef& handle) noexcept;
 usrt::ErrorFlags getError(USART_HandleTypeDef& handle) noexcept;
 
@@ -40,7 +39,7 @@ Status bindErrorHandler(USART_HandleTypeDef& handle, NativeUsrtHandler handler) 
 
 namespace bsp {
 
-template<class SeriesT, std::size_t PhysicalId>
+template <class SeriesT, std::size_t PhysicalId>
 struct Backend<platform::Stm32Hal, SeriesT, Peripheral::Usrt, PhysicalId> {
     static_assert(std::same_as<SeriesT, platform::st::detail::ActiveSeries>,
                   "Backend series must match the selected STM32 HAL");
@@ -53,16 +52,12 @@ struct Backend<platform::Stm32Hal, SeriesT, Peripheral::Usrt, PhysicalId> {
     static constexpr bool dma_supported = interrupt_supported && (BSP_ST_USRT_DMA_ENABLED == 1);
 
     using Status = bsp::Status;
-    using Configuration = usrt::Config;
     using Handler = usrt::Handler;
     using ErrorHandler = usrt::ErrorHandler;
     static constexpr std::size_t max_transfer_size = 65535;
 
     Backend() = delete;
 
-    [[nodiscard]] static Status readConfig(Configuration& config) noexcept {
-        return platform::st::detail::readConfig(nativeHandle(), config);
-    }
     [[nodiscard]] static bool busy() noexcept { return platform::st::detail::usrtBusy(nativeHandle()); }
     [[nodiscard]] static usrt::ErrorFlags getError() noexcept { return platform::st::detail::getError(nativeHandle()); }
     [[nodiscard]] static Status abort() noexcept { return platform::st::detail::abort(nativeHandle()); }

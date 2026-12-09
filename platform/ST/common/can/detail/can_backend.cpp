@@ -5,22 +5,7 @@
 #include "BSP/interface/core/compiler.hpp"
 #include "BSP/platform/ST/common/can/can_backend.hpp"
 #include "BSP/platform/ST/common/can/detail/can_codec.hpp"
-#include "BSP/platform/ST/common/can/detail/can_filters.hpp"
 #include "BSP/platform/ST/common/hal_status.hpp"
-
-namespace bsp::platform::st::detail {
-namespace {
-
-// 段参数已经转换成实际 TQ；分步整数除法避免乘法溢出。
-std::uint32_t bitrate(std::uint32_t divider, std::uint32_t seg1,
-                      std::uint32_t seg2, std::uint32_t clock_hz) noexcept {
-    if (clock_hz == 0U || divider == 0U || divider > 1024U) return 0U;
-    const auto quanta = 1U + seg1 + seg2;
-    return (clock_hz / divider) / quanta;
-}
-
-} // namespace
-} // namespace bsp::platform::st::detail
 
 namespace bsp::platform::st {
 using detail::canFilterBanks;
@@ -53,55 +38,6 @@ BSP_WEAK Status configureNotifications(CAN_HandleTypeDef& handle) noexcept {
 } // namespace bsp::platform::st
 
 namespace bsp::platform::st::detail {
-
-Status readConfig(const CAN_HandleTypeDef& handle, can::Config& config) noexcept {
-    const auto banks = canFilterBanks(handle);
-    if (banks.count == 0 || (!config.filters.empty() && config.filters.size() != banks.count)) {
-        return Status::error;
-    }
-
-    const auto& init = handle.Init;
-    // CAN 的 HAL 时序常量是 BTR 位编码；不能像 FDCAN 一样直接用字段相加。
-    if ((init.TimeSeg1 & ~CAN_BTR_TS1) != 0 || (init.TimeSeg2 & ~CAN_BTR_TS2) != 0 ||
-        (init.SyncJumpWidth & ~CAN_BTR_SJW) != 0) return Status::error;
-    const std::uint32_t seg1 = ((init.TimeSeg1 & CAN_BTR_TS1) >> CAN_BTR_TS1_Pos) + 1U;
-    const std::uint32_t seg2 = ((init.TimeSeg2 & CAN_BTR_TS2) >> CAN_BTR_TS2_Pos) + 1U;
-    const std::uint32_t sjw = ((init.SyncJumpWidth & CAN_BTR_SJW) >> CAN_BTR_SJW_Pos) + 1U;
-    const auto rate = bitrate(init.Prescaler, seg1, seg2, canClockHz(handle));
-    if (rate == 0) return Status::error;
-    config.timing = {rate, seg1, seg2, sjw};
-
-    for (std::size_t index = 0; index < config.filters.size(); ++index) {
-        CAN_FilterTypeDef filter{};
-        const auto status = readCanFilter(banks, index, filter);
-        if (status != Status::ok) return status;
-        config.filters[index] = filter.FilterMode == CAN_FILTERMODE_IDMASK
-            ? can::FilterType::mask : can::FilterType::list;
-    }
-    return Status::ok;
-}
-
-Status writeConfig(CAN_HandleTypeDef& handle, const can::Config& config) noexcept {
-    const auto banks = canFilterBanks(handle);
-    if (banks.count == 0 || config.filters.size() != banks.count) return Status::error;
-    // 先检查全部形式；无效输入不应让前面几组已经写入。
-    for (const auto type : config.filters) {
-        if (type != can::FilterType::mask && type != can::FilterType::list) return Status::error;
-    }
-
-    for (std::size_t index = 0; index < config.filters.size(); ++index) {
-        CAN_FilterTypeDef filter{};
-        auto status = readCanFilter(banks, index, filter);
-        if (status != Status::ok) return status;
-        const auto mode = config.filters[index] == can::FilterType::mask
-            ? CAN_FILTERMODE_IDMASK : CAN_FILTERMODE_IDLIST;
-        if (filter.FilterMode == mode) continue;
-        filter.FilterMode = mode;
-        status = statusOf(HAL_CAN_ConfigFilter(&handle, &filter));
-        if (status != Status::ok) return status;
-    }
-    return Status::ok;
-}
 
 Status start(CAN_HandleTypeDef& handle, bool& prepared) noexcept {
     if (!prepared) {
