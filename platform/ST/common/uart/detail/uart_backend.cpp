@@ -8,10 +8,9 @@
 namespace bsp::platform::st::detail {
 namespace {
 
-// HAL 在无校验 9 位模式下按 uint16_t 访问缓冲区；本接口只接纳字节传输。
-bool byteTransfer(const UART_HandleTypeDef& handle, const void* data, std::uint16_t size) noexcept {
-    return data != nullptr && size != 0 &&
-        !(handle.Init.WordLength == UART_WORDLENGTH_9B && handle.Init.Parity == UART_PARITY_NONE);
+// HAL 在无校验 9 位模式下按 uint16_t 访问缓冲区；本接口只接纳字节传输（空指针与零长度由 HAL 首行统一拦截）。
+bool byteTransfer(const UART_HandleTypeDef& handle) noexcept {
+    return !(handle.Init.WordLength == UART_WORDLENGTH_9B && handle.Init.Parity == UART_PARITY_NONE);
 }
 
 } // namespace
@@ -64,34 +63,35 @@ Status readConfig(const UART_HandleTypeDef& handle, uart::Config& config) noexce
 
 Status transmitBlocking(UART_HandleTypeDef& handle, const std::uint8_t* data,
                         std::uint16_t size, std::uint32_t timeout) noexcept {
-    if (!byteTransfer(handle, data, size)) return Status::error;
+    if (!byteTransfer(handle)) return Status::error;
     return statusOf(HAL_UART_Transmit(&handle, data, size, timeout));
 }
 
 Status receiveBlocking(UART_HandleTypeDef& handle, std::uint8_t* data,
                        std::uint16_t size, std::uint32_t timeout) noexcept {
-    if (!byteTransfer(handle, data, size)) return Status::error;
+    if (!byteTransfer(handle)) return Status::error;
     return statusOf(HAL_UART_Receive(&handle, data, size, timeout));
 }
 
 Status transmitIT(UART_HandleTypeDef& handle, const std::uint8_t* data, std::uint16_t size) noexcept {
-    if (!byteTransfer(handle, data, size)) return Status::error;
+    if (!byteTransfer(handle)) return Status::error;
     return statusOf(HAL_UART_Transmit_IT(&handle, data, size));
 }
 
 Status receiveIT(UART_HandleTypeDef& handle, std::uint8_t* data, std::uint16_t size) noexcept {
-    if (!byteTransfer(handle, data, size)) return Status::error;
+    if (!byteTransfer(handle)) return Status::error;
     return statusOf(HAL_UART_Receive_IT(&handle, data, size));
 }
 
 #if BSP_ST_UART_DMA_ENABLED
 Status transmitDMA(UART_HandleTypeDef& handle, const std::uint8_t* data, std::uint16_t size) noexcept {
-    if (!byteTransfer(handle, data, size) || !uartDmaSupported(handle.hdmatx, false)) return Status::error;
+    if (!byteTransfer(handle) || !dmaNormalSupported(handle.hdmatx)) return Status::error;
     return statusOf(HAL_UART_Transmit_DMA(&handle, data, size));
 }
 
 Status receiveDMA(UART_HandleTypeDef& handle, std::uint8_t* data, std::uint16_t size) noexcept {
-    if (!byteTransfer(handle, data, size) || !uartDmaSupported(handle.hdmarx, true)) return Status::error;
+    if (!byteTransfer(handle) ||
+        !(dmaNormalSupported(handle.hdmarx) || dmaCircularSupported(handle.hdmarx))) return Status::error;
     return statusOf(HAL_UART_Receive_DMA(&handle, data, size));
 }
 #endif
@@ -99,18 +99,19 @@ Status receiveDMA(UART_HandleTypeDef& handle, std::uint8_t* data, std::uint16_t 
 Status receiveToIdleBlocking(UART_HandleTypeDef& handle, std::uint8_t* data, std::uint16_t size,
                              std::uint16_t& received, std::uint32_t timeout) noexcept {
     received = 0;
-    if (!byteTransfer(handle, data, size)) return Status::error;
+    if (!byteTransfer(handle)) return Status::error;
     return statusOf(HAL_UARTEx_ReceiveToIdle(&handle, data, size, &received, timeout));
 }
 
 Status receiveToIdleIT(UART_HandleTypeDef& handle, std::uint8_t* data, std::uint16_t size) noexcept {
-    if (!byteTransfer(handle, data, size)) return Status::error;
+    if (!byteTransfer(handle)) return Status::error;
     return statusOf(HAL_UARTEx_ReceiveToIdle_IT(&handle, data, size));
 }
 
 #if BSP_ST_UART_DMA_ENABLED
 Status receiveToIdleDMA(UART_HandleTypeDef& handle, std::uint8_t* data, std::uint16_t size) noexcept {
-    if (!byteTransfer(handle, data, size) || !uartDmaSupported(handle.hdmarx, true)) return Status::error;
+    if (!byteTransfer(handle) ||
+        !(dmaNormalSupported(handle.hdmarx) || dmaCircularSupported(handle.hdmarx))) return Status::error;
     return statusOf(HAL_UARTEx_ReceiveToIdle_DMA(&handle, data, size));
 }
 #endif

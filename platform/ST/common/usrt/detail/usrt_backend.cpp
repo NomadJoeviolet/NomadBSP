@@ -10,9 +10,6 @@ namespace bsp::platform::st::detail {
 namespace {
 
 bool validSynchronousMaster([[maybe_unused]] const USART_HandleTypeDef& h) noexcept {
-#if defined(IS_USART_INSTANCE)
-    if (!IS_USART_INSTANCE(h.Instance)) return false;
-#endif
 #if defined(USART_SLAVEMODE_ENABLE)
     if (h.SlaveMode != USART_SLAVEMODE_DISABLE) return false;
 #endif
@@ -166,20 +163,20 @@ Status exchangeIT(USART_HandleTypeDef& handle, const std::uint8_t* tx,
 
 #if BSP_ST_USRT_DMA_ENABLED
 Status transmitDMA(USART_HandleTypeDef& handle, const std::uint8_t* tx, std::uint16_t size) noexcept {
-    if (!validTx(handle, tx, size) || !usrtDmaSupported(handle.hdmatx)) return Status::error;
+    if (!validTx(handle, tx, size) || !dmaNormalSupported(handle.hdmatx)) return Status::error;
     return statusOf(HAL_USART_Transmit_DMA(&handle, const_cast<std::uint8_t*>(tx), size));
 }
 
 Status receiveDMA(USART_HandleTypeDef& handle, std::uint8_t* rx, std::uint16_t size) noexcept {
     // ST 全系列 HAL_USART_Receive_DMA 均需 hdmatx 发送哑元字节产生 CK 时钟。
-    if (!validRx(handle, rx, size) || !usrtDmaSupported(handle.hdmatx) || !usrtDmaSupported(handle.hdmarx))
+    if (!validRx(handle, rx, size) || !dmaNormalSupported(handle.hdmatx) || !dmaNormalSupported(handle.hdmarx))
         return Status::error;
     return statusOf(HAL_USART_Receive_DMA(&handle, rx, size));
 }
 
 Status exchangeDMA(USART_HandleTypeDef& handle, const std::uint8_t* tx,
                    std::uint8_t* rx, std::uint16_t size) noexcept {
-    if (!validExchange(handle, tx, rx, size) || !usrtDmaSupported(handle.hdmatx) || !usrtDmaSupported(handle.hdmarx))
+    if (!validExchange(handle, tx, rx, size) || !dmaNormalSupported(handle.hdmatx) || !dmaNormalSupported(handle.hdmarx))
         return Status::error;
     return statusOf(HAL_USART_TransmitReceive_DMA(&handle, const_cast<std::uint8_t*>(tx), rx, size));
 }

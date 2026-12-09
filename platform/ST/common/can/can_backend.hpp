@@ -9,7 +9,7 @@
 
 #if BSP_ST_CAN_ENABLED
 
-#include <can_platform.hpp>
+#include "BSP/platform/ST/common/can/detail/can_platform.hpp"
 #include "BSP/platform/ST/common/can/detail/can_instances.hpp"
 
 namespace bsp::platform::st {
@@ -50,8 +50,7 @@ struct Backend<platform::Stm32Hal, SeriesT, Peripheral::Can, PhysicalId> {
                   "Backend series must match the selected STM32 HAL");
     static_assert(platform::st::detail::isCanInstance(PhysicalId),
                   "CAN instance is not available in this build");
-    // 回调绑定依赖 HAL 的回调注册；配置缺失时在使用处编译失败，而不是运行期返回错误。
-    static_assert(USE_HAL_CAN_REGISTER_CALLBACKS == 1 || sizeof(SeriesT) == 0,
+    static_assert(USE_HAL_CAN_REGISTER_CALLBACKS == 1,
                   "CAN backend requires USE_HAL_CAN_REGISTER_CALLBACKS=1 in the Cube HAL configuration");
 
     static constexpr Peripheral peripheral = Peripheral::Can;
@@ -127,8 +126,7 @@ struct Backend<platform::Stm32Hal, SeriesT, Peripheral::Can, PhysicalId> {
         return platform::st::detail::stop(nativeHandle());
     }
 
-    // HAL 无论 DLC 都读取 8 字节；零长度及远程帧也必须提供有效的 8 字节数组。
-    // ok 表示邮箱已接纳，发送完成由回调通知。邮箱优先级沿用 HAL Init。
+    // 内部自动补齐 HAL 所需的 8 字节载荷缓冲；零长度及远程帧允许空指针。
     [[nodiscard]] static Status transmit(const TxHeader& header, const std::uint8_t* data) noexcept {
         return platform::st::detail::transmit(nativeHandle(), header, data);
     }

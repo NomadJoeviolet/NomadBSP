@@ -11,14 +11,42 @@
 namespace bsp::platform::st::detail {
 namespace {
 // 一个 bit 包含固定 1 TQ 同步段、TimeSeg1 和 TimeSeg2；SJW 不计入 bit 长度。
-// 分步整除避免乘法溢出；不能精确表示的波特率返回 0，由读取入口报告 error。
 std::uint32_t bitrate(std::uint32_t divider, std::uint32_t seg1,
                       std::uint32_t seg2, std::uint32_t clock_hz) noexcept {
-    if (clock_hz == 0 || divider == 0 || clock_hz % divider != 0) return 0;
+    if (clock_hz == 0U || divider == 0U) return 0U;
     const auto quanta = 1ULL + seg1 + seg2;
-    const auto frequency = clock_hz / divider;
-    if (frequency % quanta != 0) return 0;
-    return static_cast<std::uint32_t>(frequency / quanta);
+    return static_cast<std::uint32_t>((clock_hz / divider) / quanta);
+}
+
+constexpr std::uint32_t kFdcanSoftErrors =
+    HAL_FDCAN_ERROR_TIMEOUT | HAL_FDCAN_ERROR_NOT_INITIALIZED |
+    HAL_FDCAN_ERROR_NOT_READY | HAL_FDCAN_ERROR_NOT_STARTED |
+    HAL_FDCAN_ERROR_NOT_SUPPORTED | HAL_FDCAN_ERROR_PARAM |
+    HAL_FDCAN_ERROR_PENDING | HAL_FDCAN_ERROR_FIFO_EMPTY |
+    HAL_FDCAN_ERROR_FIFO_FULL;
+
+fdcan::ErrorFlags mapError(std::uint32_t native) noexcept {
+    using Flags = fdcan::ErrorFlags;
+    native &= ~kFdcanSoftErrors;
+    auto flags = Flags::none;
+    if ((native & HAL_FDCAN_ERROR_RAM_ACCESS) != 0U) flags |= Flags::ram_access;
+    if ((native & HAL_FDCAN_ERROR_RAM_WDG) != 0U) flags |= Flags::ram_watchdog;
+    if ((native & HAL_FDCAN_ERROR_PROTOCOL_ARBT) != 0U) flags |= Flags::arbitration_protocol;
+    if ((native & HAL_FDCAN_ERROR_PROTOCOL_DATA) != 0U) flags |= Flags::data_protocol;
+    if ((native & HAL_FDCAN_ERROR_LOG_OVERFLOW) != 0U) flags |= Flags::error_log_overflow;
+    if ((native & HAL_FDCAN_ERROR_RESERVED_AREA) != 0U) flags |= Flags::reserved_address;
+    constexpr auto known = HAL_FDCAN_ERROR_RAM_ACCESS | HAL_FDCAN_ERROR_RAM_WDG |
+        HAL_FDCAN_ERROR_PROTOCOL_ARBT | HAL_FDCAN_ERROR_PROTOCOL_DATA |
+        HAL_FDCAN_ERROR_LOG_OVERFLOW | HAL_FDCAN_ERROR_RESERVED_AREA;
+    if ((native & ~known) != 0U) flags |= Flags::other;
+    return flags;
+}
+
+void clearErrorBits(FDCAN_HandleTypeDef& handle, std::uint32_t mask) noexcept {
+    const std::uint32_t primask = __get_PRIMASK();
+    __disable_irq();
+    handle.ErrorCode &= ~mask;
+    __set_PRIMASK(primask);
 }
 
 } // namespace
@@ -28,21 +56,26 @@ namespace bsp::platform::st {
 using detail::fdcanRxCapacity;
 using detail::statusOf;
 
-// 标准和扩展过滤器分别使用各自的第 0 项，全部接收到 FIFO0。
-// 板级须已完成 HAL 初始化，并分配两类过滤器和 FIFO0 的资源。
+// 标准和扩展过滤器仅在对应槽数大于 0 时分别使用第 0 项，全部接收到 FIFO0。
 BSP_WEAK Status configureFilters(FDCAN_HandleTypeDef& handle) noexcept {
-    FDCAN_FilterTypeDef filter{};  // FilterIndex、FilterID1、FilterID2 均从 0 开始。
-    filter.IdType = FDCAN_STANDARD_ID;
-    filter.FilterType = FDCAN_FILTER_MASK;  // 掩码为 0，不限制标准 ID。
-    filter.FilterConfig = FDCAN_FILTER_TO_RXFIFO0;
-    auto status = statusOf(HAL_FDCAN_ConfigFilter(&handle, &filter)); // 每次配置一条规则。
-    if (status != Status::ok) return status;
+    if (handle.Init.StdFiltersNbr > 0U) {
+        FDCAN_FilterTypeDef filter{};
+        filter.IdType = FDCAN_STANDARD_ID;
+        filter.FilterType = FDCAN_FILTER_MASK;
+        filter.FilterConfig = FDCAN_FILTER_TO_RXFIFO0;
+        const auto status = statusOf(HAL_FDCAN_ConfigFilter(&handle, &filter));
+        if (status != Status::ok) return status;
+    }
 
-    filter.IdType = FDCAN_EXTENDED_ID;
-    filter.FilterType = FDCAN_FILTER_RANGE;
-    filter.FilterID2 = 0x1FFFFFFFU;
-    status = statusOf(HAL_FDCAN_ConfigFilter(&handle, &filter));
-    if (status != Status::ok) return status;
+    if (handle.Init.ExtFiltersNbr > 0U) {
+        FDCAN_FilterTypeDef filter{};
+        filter.IdType = FDCAN_EXTENDED_ID;
+        filter.FilterType = FDCAN_FILTER_RANGE;
+        filter.FilterConfig = FDCAN_FILTER_TO_RXFIFO0;
+        filter.FilterID2 = 0x1FFFFFFFU;
+        const auto status = statusOf(HAL_FDCAN_ConfigFilter(&handle, &filter));
+        if (status != Status::ok) return status;
+    }
 
     // 一次设置两类未匹配帧和远程帧策略；FILTER_REMOTE 表示参与正常过滤。
     return statusOf(HAL_FDCAN_ConfigGlobalFilter(&handle,
@@ -67,9 +100,9 @@ BSP_WEAK Status configureNotifications(FDCAN_HandleTypeDef& handle) noexcept {
 namespace bsp::platform::st::detail {
 
 Status readConfig(const FDCAN_HandleTypeDef& handle, fdcan::Config& config) noexcept {
-    // 数组覆盖全部已分配槽：先标准、后扩展，各自按硬件索引升序。
+    // 非空数组须覆盖全部已分配槽：先标准、后扩展，各自按硬件索引升序；空 span 仅回读格式与时序。
     const auto count = static_cast<std::size_t>(handle.Init.StdFiltersNbr) + handle.Init.ExtFiltersNbr;
-    if (config.filters.size() != count) return Status::error;
+    if (!config.filters.empty() && config.filters.size() != count) return Status::error;
 
     const auto& init = handle.Init;
     fdcan::FrameFormat format{};
@@ -98,13 +131,15 @@ Status readConfig(const FDCAN_HandleTypeDef& handle, fdcan::Config& config) noex
     config.timing = {
         {nominal, init.NominalTimeSeg1, init.NominalTimeSeg2, init.NominalSyncJumpWidth}, data};
 
-    for (std::size_t i = 0; i < count; ++i) {
-        FDCAN_FilterTypeDef filter{};
-        if (const auto status = readFdcanFilter(handle, i, filter); status != Status::ok) return status;
-        switch (filter.FilterType) {
-        case FDCAN_FILTER_RANGE: config.filters[i] = fdcan::FilterType::range; break;
-        case FDCAN_FILTER_MASK: config.filters[i] = fdcan::FilterType::mask; break;
-        default: return Status::error;
+    if (!config.filters.empty()) {
+        for (std::size_t i = 0; i < count; ++i) {
+            FDCAN_FilterTypeDef filter{};
+            if (const auto status = readFdcanFilter(handle, i, filter); status != Status::ok) return status;
+            switch (filter.FilterType) {
+            case FDCAN_FILTER_RANGE: config.filters[i] = fdcan::FilterType::range; break;
+            case FDCAN_FILTER_MASK: config.filters[i] = fdcan::FilterType::mask; break;
+            default: return Status::error;
+            }
         }
     }
     return Status::ok;
@@ -153,21 +188,16 @@ Status stop(FDCAN_HandleTypeDef& handle) noexcept {
 }
 
 fdcan::ErrorFlags getError(const FDCAN_HandleTypeDef& handle) noexcept {
-    using Flags = fdcan::ErrorFlags;
-    const auto native = HAL_FDCAN_GetError(&handle);
-    auto flags = Flags::none;
-    if (native & HAL_FDCAN_ERROR_RAM_ACCESS) flags |= Flags::ram_access;
-    if (native & HAL_FDCAN_ERROR_RAM_WDG) flags |= Flags::ram_watchdog;
-    if (native & HAL_FDCAN_ERROR_PROTOCOL_ARBT) flags |= Flags::arbitration_protocol;
-    if (native & HAL_FDCAN_ERROR_PROTOCOL_DATA) flags |= Flags::data_protocol;
-    if (native & HAL_FDCAN_ERROR_LOG_OVERFLOW) flags |= Flags::error_log_overflow;
-    if (native & HAL_FDCAN_ERROR_RESERVED_AREA) flags |= Flags::reserved_address;
-    constexpr auto known = HAL_FDCAN_ERROR_RAM_ACCESS | HAL_FDCAN_ERROR_RAM_WDG |
-        HAL_FDCAN_ERROR_PROTOCOL_ARBT | HAL_FDCAN_ERROR_PROTOCOL_DATA |
-        HAL_FDCAN_ERROR_LOG_OVERFLOW | HAL_FDCAN_ERROR_RESERVED_AREA;
-    // FIFO_EMPTY 与 INVALID_CALLBACK 共用原生位，所有未识别位统一归入 other。
-    if (native & ~known) flags |= Flags::other;
-    return flags;
+    return mapError(HAL_FDCAN_GetError(&handle));
+}
+
+fdcan::ErrorFlags consumeError(FDCAN_HandleTypeDef& handle) noexcept {
+    const std::uint32_t primask = __get_PRIMASK();
+    __disable_irq();
+    const auto native = handle.ErrorCode;
+    handle.ErrorCode = HAL_FDCAN_ERROR_NONE;
+    __set_PRIMASK(primask);
+    return mapError(native);
 }
 
 fdcan::ErrorFlags getErrorStatus(const FDCAN_HandleTypeDef& handle, std::uint32_t events) noexcept {
@@ -183,10 +213,15 @@ fdcan::ErrorFlags getErrorStatus(const FDCAN_HandleTypeDef& handle, std::uint32_
 
 Status transmit(FDCAN_HandleTypeDef& handle, const fdcan::FrameHeader& header,
                 const std::uint8_t* data) noexcept {
+    if (header.frame_type == fdcan::FrameType::data && header.length != 0U && data == nullptr) return Status::error;
     FDCAN_TxHeaderTypeDef native{};
-    const auto status = FdcanCodec::encode(header, native);
-    if (status != Status::ok) return status;
-    return statusOf(HAL_FDCAN_AddMessageToTxFifoQ(&handle, &native, data));
+    if (const auto status = FdcanCodec::encode(header, native); status != Status::ok) return status;
+    const auto hal_st = HAL_FDCAN_AddMessageToTxFifoQ(&handle, &native, data);
+    if (hal_st != HAL_OK && (handle.ErrorCode & HAL_FDCAN_ERROR_FIFO_FULL) != 0U) {
+        clearErrorBits(handle, HAL_FDCAN_ERROR_FIFO_FULL);
+        return Status::busy;
+    }
+    return statusOf(hal_st);
 }
 
 Status receive(FDCAN_HandleTypeDef& handle, fdcan::RxLocation location,
@@ -198,8 +233,13 @@ Status receive(FDCAN_HandleTypeDef& handle, fdcan::RxLocation location,
     default: return Status::error;  // None 或无效值，不读取硬件。
     }
     FDCAN_RxHeaderTypeDef native{};
-    const auto status = statusOf(HAL_FDCAN_GetRxMessage(&handle, fifo, &native, data));
-    if (status != Status::ok) return status;
+    const auto hal_st = HAL_FDCAN_GetRxMessage(&handle, fifo, &native, data);
+    if (hal_st != HAL_OK) {
+        if ((handle.ErrorCode & HAL_FDCAN_ERROR_FIFO_EMPTY) != 0U) {
+            clearErrorBits(handle, HAL_FDCAN_ERROR_FIFO_EMPTY);
+        }
+        return statusOf(hal_st);
+    }
     return FdcanCodec::decode(native, header);
 }
 

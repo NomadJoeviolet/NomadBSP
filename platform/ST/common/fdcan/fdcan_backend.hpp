@@ -9,7 +9,7 @@
 
 #if BSP_ST_FDCAN_ENABLED
 
-#include <fdcan_platform.hpp>
+#include "BSP/platform/ST/common/fdcan/detail/fdcan_platform.hpp"
 #include "BSP/platform/ST/common/fdcan/detail/fdcan_instances.hpp"
 
 namespace bsp::platform::st {
@@ -29,6 +29,7 @@ Status writeConfig(FDCAN_HandleTypeDef& handle, const fdcan::Config& config) noe
 Status start(FDCAN_HandleTypeDef& handle, bool& prepared) noexcept;
 Status stop(FDCAN_HandleTypeDef& handle) noexcept;
 fdcan::ErrorFlags getError(const FDCAN_HandleTypeDef& handle) noexcept;
+fdcan::ErrorFlags consumeError(FDCAN_HandleTypeDef& handle) noexcept;
 fdcan::ErrorFlags getErrorStatus(const FDCAN_HandleTypeDef& handle, std::uint32_t events) noexcept;
 Status transmit(FDCAN_HandleTypeDef& handle, const fdcan::FrameHeader& header,
                 const std::uint8_t* data) noexcept;
@@ -57,8 +58,7 @@ struct Backend<platform::Stm32Hal, SeriesT, Peripheral::Fdcan, PhysicalId> {
                   "Backend series must match the selected STM32 HAL");
     static_assert(platform::st::detail::isFdcanInstance(PhysicalId),
                   "FDCAN instance is not available in this build");
-    // 回调绑定依赖 HAL 的回调注册；配置缺失时在使用处编译失败，而不是运行期返回错误。
-    static_assert(USE_HAL_FDCAN_REGISTER_CALLBACKS == 1 || sizeof(SeriesT) == 0,
+    static_assert(USE_HAL_FDCAN_REGISTER_CALLBACKS == 1,
                   "FDCAN backend requires USE_HAL_FDCAN_REGISTER_CALLBACKS=1 in the Cube HAL configuration");
 
     static constexpr Peripheral peripheral = Peripheral::Fdcan;
@@ -93,7 +93,7 @@ struct Backend<platform::Stm32Hal, SeriesT, Peripheral::Fdcan, PhysicalId> {
         const auto status = platform::st::detail::bindErrorHandler(
             nativeHandle(),
             [](FDCAN_HandleTypeDef* handle) {
-                const auto flags = platform::st::detail::getError(*handle);
+                const auto flags = platform::st::detail::consumeError(*handle);
                 // 首次绑定部分失败时，原生回调可能已注册，业务入口尚未保存。
                 if (errorHandler_ != nullptr && flags != fdcan::ErrorFlags::none) {
                     errorHandler_(flags);

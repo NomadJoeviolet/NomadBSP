@@ -11,7 +11,8 @@
 
 #if BSP_ST_SPI_ENABLED
 
-#include <spi_platform.hpp>
+#include "BSP/platform/ST/common/hal_dma.hpp"
+#include "BSP/platform/ST/common/spi/detail/spi_platform.hpp"
 #include "BSP/platform/ST/common/spi/detail/spi_instances.hpp"
 
 namespace bsp::platform::st::detail {
@@ -90,34 +91,34 @@ struct Backend<platform::Stm32Hal, SeriesT, Peripheral::Spi, PhysicalId> {
     }
 
     template<spi::Frame F>
-    [[nodiscard]] static Status transmitIT(const F* tx, std::uint16_t count) noexcept {
-        requireInterrupt();
+    [[nodiscard]] static Status transmitIT(const F* tx, std::uint16_t count) noexcept
+        requires interrupt_supported {
         return platform::st::detail::transmitIT(nativeHandle(), frameSizeOf<F>(), tx, count);
     }
     template<spi::Frame F>
-    [[nodiscard]] static Status receiveIT(F* rx, std::uint16_t count) noexcept {
-        requireInterrupt();
+    [[nodiscard]] static Status receiveIT(F* rx, std::uint16_t count) noexcept
+        requires interrupt_supported {
         return platform::st::detail::receiveIT(nativeHandle(), frameSizeOf<F>(), rx, count);
     }
     template<spi::Frame F>
-    [[nodiscard]] static Status exchangeIT(const F* tx, F* rx, std::uint16_t count) noexcept {
-        requireInterrupt();
+    [[nodiscard]] static Status exchangeIT(const F* tx, F* rx, std::uint16_t count) noexcept
+        requires interrupt_supported {
         return platform::st::detail::exchangeIT(nativeHandle(), frameSizeOf<F>(), tx, rx, count);
     }
 
     template<spi::Frame F>
-    [[nodiscard]] static Status transmitDMA(const F* tx, std::uint16_t count) noexcept {
-        requireDma();
+    [[nodiscard]] static Status transmitDMA(const F* tx, std::uint16_t count) noexcept
+        requires dma_supported {
         return platform::st::detail::transmitDMA(nativeHandle(), frameSizeOf<F>(), tx, count);
     }
     template<spi::Frame F>
-    [[nodiscard]] static Status receiveDMA(F* rx, std::uint16_t count) noexcept {
-        requireDma();
+    [[nodiscard]] static Status receiveDMA(F* rx, std::uint16_t count) noexcept
+        requires dma_supported {
         return platform::st::detail::receiveDMA(nativeHandle(), frameSizeOf<F>(), rx, count);
     }
     template<spi::Frame F>
-    [[nodiscard]] static Status exchangeDMA(const F* tx, F* rx, std::uint16_t count) noexcept {
-        requireDma();
+    [[nodiscard]] static Status exchangeDMA(const F* tx, F* rx, std::uint16_t count) noexcept
+        requires dma_supported {
         return platform::st::detail::exchangeDMA(nativeHandle(), frameSizeOf<F>(), tx, rx, count);
     }
 
@@ -147,14 +148,6 @@ private:
     template<spi::Frame F>
     static consteval spi::FrameSize frameSizeOf() noexcept {
         return sizeof(F) == 1u ? spi::FrameSize::eight_bit : spi::FrameSize::sixteen_bit;
-    }
-    static consteval void requireInterrupt() noexcept {
-        static_assert(interrupt_supported || sizeof(SeriesT) == 0,
-                      "SPI interrupt transfers require USE_HAL_SPI_REGISTER_CALLBACKS=1");
-    }
-    static consteval void requireDma() noexcept {
-        static_assert(dma_supported || sizeof(SeriesT) == 0,
-                      "SPI DMA transfers require HAL DMA and USE_HAL_SPI_REGISTER_CALLBACKS=1");
     }
 
 #if USE_HAL_SPI_REGISTER_CALLBACKS == 1

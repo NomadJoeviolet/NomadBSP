@@ -11,7 +11,7 @@
 
 #if BSP_ST_USRT_ENABLED
 
-#include <usrt_platform.hpp>
+#include "BSP/platform/ST/common/hal_dma.hpp"
 #include "BSP/platform/ST/common/usrt/detail/usrt_instances.hpp"
 
 namespace bsp::platform::st::detail {
@@ -78,29 +78,29 @@ struct Backend<platform::Stm32Hal, SeriesT, Peripheral::Usrt, PhysicalId> {
         return platform::st::detail::exchangeBlocking(nativeHandle(), tx, rx, size, timeout);
     }
 
-    [[nodiscard]] static Status transmitIT(const std::uint8_t* tx, std::uint16_t size) noexcept {
-        requireInterrupt();
+    [[nodiscard]] static Status transmitIT(const std::uint8_t* tx, std::uint16_t size) noexcept
+        requires interrupt_supported {
         return platform::st::detail::transmitIT(nativeHandle(), tx, size);
     }
-    [[nodiscard]] static Status receiveIT(std::uint8_t* rx, std::uint16_t size) noexcept {
-        requireInterrupt();
+    [[nodiscard]] static Status receiveIT(std::uint8_t* rx, std::uint16_t size) noexcept
+        requires interrupt_supported {
         return platform::st::detail::receiveIT(nativeHandle(), rx, size);
     }
-    [[nodiscard]] static Status exchangeIT(const std::uint8_t* tx, std::uint8_t* rx, std::uint16_t size) noexcept {
-        requireInterrupt();
+    [[nodiscard]] static Status exchangeIT(const std::uint8_t* tx, std::uint8_t* rx, std::uint16_t size) noexcept
+        requires interrupt_supported {
         return platform::st::detail::exchangeIT(nativeHandle(), tx, rx, size);
     }
 
-    [[nodiscard]] static Status transmitDMA(const std::uint8_t* tx, std::uint16_t size) noexcept {
-        requireDma();
+    [[nodiscard]] static Status transmitDMA(const std::uint8_t* tx, std::uint16_t size) noexcept
+        requires dma_supported {
         return platform::st::detail::transmitDMA(nativeHandle(), tx, size);
     }
-    [[nodiscard]] static Status receiveDMA(std::uint8_t* rx, std::uint16_t size) noexcept {
-        requireDma();
+    [[nodiscard]] static Status receiveDMA(std::uint8_t* rx, std::uint16_t size) noexcept
+        requires dma_supported {
         return platform::st::detail::receiveDMA(nativeHandle(), rx, size);
     }
-    [[nodiscard]] static Status exchangeDMA(const std::uint8_t* tx, std::uint8_t* rx, std::uint16_t size) noexcept {
-        requireDma();
+    [[nodiscard]] static Status exchangeDMA(const std::uint8_t* tx, std::uint8_t* rx, std::uint16_t size) noexcept
+        requires dma_supported {
         return platform::st::detail::exchangeDMA(nativeHandle(), tx, rx, size);
     }
 
@@ -127,15 +127,6 @@ struct Backend<platform::Stm32Hal, SeriesT, Peripheral::Usrt, PhysicalId> {
 #endif
 
 private:
-    static consteval void requireInterrupt() noexcept {
-        static_assert(interrupt_supported || sizeof(SeriesT) == 0,
-                      "USRT interrupt transfers require USE_HAL_USART_REGISTER_CALLBACKS=1");
-    }
-    static consteval void requireDma() noexcept {
-        static_assert(dma_supported || sizeof(SeriesT) == 0,
-                      "USRT DMA transfers require HAL DMA and USE_HAL_USART_REGISTER_CALLBACKS=1");
-    }
-
 #if USE_HAL_USART_REGISTER_CALLBACKS == 1
     inline static Handler completeHandler_{};
     inline static ErrorHandler errorHandler_{};

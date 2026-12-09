@@ -11,7 +11,8 @@
 
 #if BSP_ST_I2C_ENABLED
 
-#include <i2c_platform.hpp>
+#include "BSP/platform/ST/common/hal_dma.hpp"
+#include "BSP/platform/ST/common/i2c/detail/i2c_platform.hpp"
 #include "BSP/platform/ST/common/i2c/detail/i2c_instances.hpp"
 
 namespace bsp::platform::st::detail {
@@ -142,69 +143,69 @@ struct Backend<platform::Stm32Hal, SeriesT, Peripheral::I2c, PhysicalId> {
     }
 
     [[nodiscard]] static Status writeIT(i2c::Address address, const std::uint8_t* tx, std::uint16_t size,
-                                        i2c::AddressPolicy policy = i2c::AddressPolicy::standard_only) noexcept {
-        requireInterrupt();
+                                        i2c::AddressPolicy policy = i2c::AddressPolicy::standard_only) noexcept
+        requires interrupt_supported {
         return platform::st::detail::writeIT(nativeHandle(), seq_, address, tx, size, policy);
     }
     [[nodiscard]] static Status readIT(i2c::Address address, std::uint8_t* rx, std::uint16_t size,
-                                       i2c::AddressPolicy policy = i2c::AddressPolicy::standard_only) noexcept {
-        requireInterrupt();
+                                       i2c::AddressPolicy policy = i2c::AddressPolicy::standard_only) noexcept
+        requires interrupt_supported {
         return platform::st::detail::readIT(nativeHandle(), seq_, address, rx, size, policy);
     }
     [[nodiscard]] static Status writeRegisterIT(i2c::Address address, std::uint16_t reg,
                                                 i2c::RegisterAddressSize reg_size,
-                                                const std::uint8_t* tx, std::uint16_t size) noexcept {
-        requireInterrupt();
+                                                const std::uint8_t* tx, std::uint16_t size) noexcept
+        requires interrupt_supported {
         return platform::st::detail::writeRegisterIT(nativeHandle(), seq_, address, reg, reg_size, tx, size);
     }
     [[nodiscard]] static Status readRegisterIT(i2c::Address address, std::uint16_t reg,
                                                i2c::RegisterAddressSize reg_size,
-                                               std::uint8_t* rx, std::uint16_t size) noexcept {
-        requireInterrupt();
+                                               std::uint8_t* rx, std::uint16_t size) noexcept
+        requires interrupt_supported {
         return platform::st::detail::readRegisterIT(nativeHandle(), seq_, address, reg, reg_size, rx, size);
     }
-    [[nodiscard]] static Status writeSequentialFirstIT(i2c::Address address, const std::uint8_t* tx, std::uint16_t size) noexcept {
-        requireInterrupt();
+    [[nodiscard]] static Status writeSequentialFirstIT(i2c::Address address, const std::uint8_t* tx, std::uint16_t size) noexcept
+        requires interrupt_supported {
         return platform::st::detail::writeSequentialFirstIT(nativeHandle(), seq_, address, tx, size);
     }
-    [[nodiscard]] static Status readSequentialLastIT(i2c::Address address, std::uint8_t* rx, std::uint16_t size) noexcept {
-        requireInterrupt();
+    [[nodiscard]] static Status readSequentialLastIT(i2c::Address address, std::uint8_t* rx, std::uint16_t size) noexcept
+        requires interrupt_supported {
         return platform::st::detail::readSequentialLastIT(nativeHandle(), seq_, address, rx, size);
     }
 
     [[nodiscard]] static Status writeDMA(i2c::Address address, const std::uint8_t* tx, std::uint16_t size,
-                                         i2c::AddressPolicy policy = i2c::AddressPolicy::standard_only) noexcept {
-        requireDma();
+                                         i2c::AddressPolicy policy = i2c::AddressPolicy::standard_only) noexcept
+        requires dma_supported {
         return platform::st::detail::writeDMA(nativeHandle(), seq_, address, tx, size, policy);
     }
     [[nodiscard]] static Status readDMA(i2c::Address address, std::uint8_t* rx, std::uint16_t size,
-                                        i2c::AddressPolicy policy = i2c::AddressPolicy::standard_only) noexcept {
-        requireDma();
+                                        i2c::AddressPolicy policy = i2c::AddressPolicy::standard_only) noexcept
+        requires dma_supported {
         return platform::st::detail::readDMA(nativeHandle(), seq_, address, rx, size, policy);
     }
     [[nodiscard]] static Status writeRegisterDMA(i2c::Address address, std::uint16_t reg,
                                                  i2c::RegisterAddressSize reg_size,
-                                                 const std::uint8_t* tx, std::uint16_t size) noexcept {
-        requireDma();
+                                                 const std::uint8_t* tx, std::uint16_t size) noexcept
+        requires dma_supported {
         return platform::st::detail::writeRegisterDMA(nativeHandle(), seq_, address, reg, reg_size, tx, size);
     }
     [[nodiscard]] static Status readRegisterDMA(i2c::Address address, std::uint16_t reg,
                                                 i2c::RegisterAddressSize reg_size,
-                                                std::uint8_t* rx, std::uint16_t size) noexcept {
-        requireDma();
+                                                std::uint8_t* rx, std::uint16_t size) noexcept
+        requires dma_supported {
         return platform::st::detail::readRegisterDMA(nativeHandle(), seq_, address, reg, reg_size, rx, size);
     }
-    [[nodiscard]] static Status writeSequentialFirstDMA(i2c::Address address, const std::uint8_t* tx, std::uint16_t size) noexcept {
-        requireDma();
+    [[nodiscard]] static Status writeSequentialFirstDMA(i2c::Address address, const std::uint8_t* tx, std::uint16_t size) noexcept
+        requires dma_supported {
         return platform::st::detail::writeSequentialFirstDMA(nativeHandle(), seq_, address, tx, size);
     }
-    [[nodiscard]] static Status readSequentialLastDMA(i2c::Address address, std::uint8_t* rx, std::uint16_t size) noexcept {
-        requireDma();
+    [[nodiscard]] static Status readSequentialLastDMA(i2c::Address address, std::uint8_t* rx, std::uint16_t size) noexcept
+        requires dma_supported {
         return platform::st::detail::readSequentialLastDMA(nativeHandle(), seq_, address, rx, size);
     }
 
-    [[nodiscard]] static Status abortIT(i2c::Address address) noexcept {
-        requireInterrupt();
+    [[nodiscard]] static Status abortIT(i2c::Address address) noexcept
+        requires interrupt_supported {
         return platform::st::detail::abortIT(nativeHandle(), seq_, address);
     }
 
@@ -251,15 +252,6 @@ struct Backend<platform::Stm32Hal, SeriesT, Peripheral::I2c, PhysicalId> {
 #endif
 
 private:
-    static consteval void requireInterrupt() noexcept {
-        static_assert(interrupt_supported || sizeof(SeriesT) == 0,
-                      "I2C interrupt transfers require USE_HAL_I2C_REGISTER_CALLBACKS=1");
-    }
-    static consteval void requireDma() noexcept {
-        static_assert(dma_supported || sizeof(SeriesT) == 0,
-                      "I2C DMA transfers require HAL DMA and USE_HAL_I2C_REGISTER_CALLBACKS=1");
-    }
-
     inline static platform::st::detail::I2cSeqState seq_{};
 #if USE_HAL_I2C_REGISTER_CALLBACKS == 1
     inline static Handler completeHandler_{};

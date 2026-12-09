@@ -11,13 +11,12 @@
 namespace bsp::platform::st::detail {
 namespace {
 
-// 段参数已经转换成实际 TQ；分步整除避免乘法溢出，不把截断结果当作准确波特率。
+// 段参数已经转换成实际 TQ；分步整数除法避免乘法溢出。
 std::uint32_t bitrate(std::uint32_t divider, std::uint32_t seg1,
                       std::uint32_t seg2, std::uint32_t clock_hz) noexcept {
-    if (clock_hz == 0 || divider == 0 || divider > 1024U || clock_hz % divider != 0) return 0;
+    if (clock_hz == 0U || divider == 0U || divider > 1024U) return 0U;
     const auto quanta = 1U + seg1 + seg2;
-    const auto frequency = clock_hz / divider;
-    return frequency % quanta == 0 ? frequency / quanta : 0;
+    return (clock_hz / divider) / quanta;
 }
 
 } // namespace
@@ -57,7 +56,9 @@ namespace bsp::platform::st::detail {
 
 Status readConfig(const CAN_HandleTypeDef& handle, can::Config& config) noexcept {
     const auto banks = canFilterBanks(handle);
-    if (banks.count == 0 || config.filters.size() != banks.count) return Status::error;
+    if (banks.count == 0 || (!config.filters.empty() && config.filters.size() != banks.count)) {
+        return Status::error;
+    }
 
     const auto& init = handle.Init;
     // CAN 的 HAL 时序常量是 BTR 位编码；不能像 FDCAN 一样直接用字段相加。
@@ -118,12 +119,16 @@ Status stop(CAN_HandleTypeDef& handle) noexcept {
 }
 
 Status transmit(CAN_HandleTypeDef& handle, const can::FrameHeader& header, const std::uint8_t* data) noexcept {
-    if (data == nullptr) return Status::error;
+    const bool has_data = (header.frame_type == can::FrameType::data && header.length != 0U);
+    if (has_data && data == nullptr) return Status::error;
     CAN_TxHeaderTypeDef native{};
-    const auto status = CanCodec::encode(header, native);
-    if (status != Status::ok) return status;
+    if (const auto status = CanCodec::encode(header, native); status != Status::ok) return status;
+    std::uint8_t payload[8]{};
+    if (has_data) {
+        for (std::uint8_t i = 0; i < header.length; ++i) payload[i] = data[i];
+    }
     std::uint32_t mailbox{};
-    return statusOf(HAL_CAN_AddTxMessage(&handle, &native, data, &mailbox));
+    return statusOf(HAL_CAN_AddTxMessage(&handle, &native, payload, &mailbox));
 }
 
 Status receive(CAN_HandleTypeDef& handle, can::RxLocation location,

@@ -209,21 +209,21 @@ Status exchangeIT(SPI_HandleTypeDef& handle, spi::FrameSize frame_size,
 #if BSP_ST_SPI_DMA_ENABLED
 Status transmitDMA(SPI_HandleTypeDef& handle, spi::FrameSize frame_size,
                    const void* tx, std::uint16_t count) noexcept {
-    if (!validTx(handle, true, frame_size, tx, count) || !spiDmaSupported(handle.hdmatx)) return Status::error;
+    if (!validTx(handle, true, frame_size, tx, count) || !dmaNormalSupported(handle.hdmatx)) return Status::error;
     return finishDma(handle, HAL_SPI_Transmit_DMA(&handle, rawTx(tx), count));
 }
 
 Status receiveDMA(SPI_HandleTypeDef& handle, spi::FrameSize frame_size,
                   void* rx, std::uint16_t count) noexcept {
-    const bool ok_tx = kSpiAutonomousRxDma || spiDmaSupported(handle.hdmatx);
-    if (!validRx(handle, true, frame_size, rx, count) || !ok_tx || !spiDmaSupported(handle.hdmarx)) return Status::error;
+    const bool ok_tx = kSpiAutonomousRxDma || dmaNormalSupported(handle.hdmatx);
+    if (!validRx(handle, true, frame_size, rx, count) || !ok_tx || !dmaNormalSupported(handle.hdmarx)) return Status::error;
     return finishDma(handle, HAL_SPI_Receive_DMA(&handle, rawRx(rx), count));
 }
 
 Status exchangeDMA(SPI_HandleTypeDef& handle, spi::FrameSize frame_size,
                    const void* tx, void* rx, std::uint16_t count) noexcept {
     if (!validExchange(handle, true, frame_size, tx, rx, count) ||
-        !spiDmaSupported(handle.hdmatx) || !spiDmaSupported(handle.hdmarx)) return Status::error;
+        !dmaNormalSupported(handle.hdmatx) || !dmaNormalSupported(handle.hdmarx)) return Status::error;
     return finishDma(handle, HAL_SPI_TransmitReceive_DMA(&handle, rawTx(tx), rawRx(rx), count));
 }
 #endif

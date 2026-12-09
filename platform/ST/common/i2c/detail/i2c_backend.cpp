@@ -39,10 +39,8 @@ bool prepareRegister(std::uint16_t reg, i2c::RegisterAddressSize reg_size, std::
 
 bool prepareMemTransfer(const I2C_HandleTypeDef& h, i2c::Address address,
                         std::uint16_t reg, i2c::RegisterAddressSize reg_size,
-                        const void* buf, std::uint16_t size,
                         std::uint16_t& dev, std::uint16_t& mem_size) noexcept {
-    return buf != nullptr && size != 0u &&
-           prepareAddress(h, address, i2c::AddressPolicy::standard_only, dev) &&
+    return prepareAddress(h, address, i2c::AddressPolicy::standard_only, dev) &&
            prepareRegister(reg, reg_size, mem_size);
 }
 
@@ -158,7 +156,7 @@ Status writeRegisterBlocking(I2C_HandleTypeDef& handle, i2c::Address address,
                              std::uint16_t reg, i2c::RegisterAddressSize reg_size,
                              const std::uint8_t* tx, std::uint16_t size, std::uint32_t timeout) noexcept {
     std::uint16_t dev{}, mem_size{};
-    if (!prepareMemTransfer(handle, address, reg, reg_size, tx, size, dev, mem_size)) return Status::error;
+    if (!prepareMemTransfer(handle, address, reg, reg_size, dev, mem_size)) return Status::error;
     return blockingStatus(handle, HAL_I2C_Mem_Write(&handle, dev, reg, mem_size, const_cast<std::uint8_t*>(tx), size, timeout));
 }
 
@@ -166,7 +164,7 @@ Status readRegisterBlocking(I2C_HandleTypeDef& handle, i2c::Address address,
                             std::uint16_t reg, i2c::RegisterAddressSize reg_size,
                             std::uint8_t* rx, std::uint16_t size, std::uint32_t timeout) noexcept {
     std::uint16_t dev{}, mem_size{};
-    if (!prepareMemTransfer(handle, address, reg, reg_size, rx, size, dev, mem_size)) return Status::error;
+    if (!prepareMemTransfer(handle, address, reg, reg_size, dev, mem_size)) return Status::error;
     return blockingStatus(handle, HAL_I2C_Mem_Read(&handle, dev, reg, mem_size, rx, size, timeout));
 }
 
@@ -191,7 +189,7 @@ Status writeRegisterIT(I2C_HandleTypeDef& handle, I2cSeqState& seq, i2c::Address
                        const std::uint8_t* tx, std::uint16_t size) noexcept {
     seq.clear();
     std::uint16_t dev{}, mem_size{};
-    if (!prepareMemTransfer(handle, address, reg, reg_size, tx, size, dev, mem_size)) return Status::error;
+    if (!prepareMemTransfer(handle, address, reg, reg_size, dev, mem_size)) return Status::error;
     return statusOf(HAL_I2C_Mem_Write_IT(&handle, dev, reg, mem_size, const_cast<std::uint8_t*>(tx), size));
 }
 
@@ -200,7 +198,7 @@ Status readRegisterIT(I2C_HandleTypeDef& handle, I2cSeqState& seq, i2c::Address 
                       std::uint8_t* rx, std::uint16_t size) noexcept {
     seq.clear();
     std::uint16_t dev{}, mem_size{};
-    if (!prepareMemTransfer(handle, address, reg, reg_size, rx, size, dev, mem_size)) return Status::error;
+    if (!prepareMemTransfer(handle, address, reg, reg_size, dev, mem_size)) return Status::error;
     return statusOf(HAL_I2C_Mem_Read_IT(&handle, dev, reg, mem_size, rx, size));
 }
 
@@ -223,7 +221,7 @@ Status writeDMA(I2C_HandleTypeDef& handle, I2cSeqState& seq, i2c::Address addres
                 const std::uint8_t* tx, std::uint16_t size, i2c::AddressPolicy policy) noexcept {
     seq.clear();
     std::uint16_t dev{};
-    if (tx == nullptr || size == 0u || !i2cDmaSupported(handle.hdmatx) ||
+    if (tx == nullptr || size == 0u || !dmaNormalSupported(handle.hdmatx) ||
         !prepareAddress(handle, address, policy, dev)) return Status::error;
     return statusOf(HAL_I2C_Master_Transmit_DMA(&handle, dev, const_cast<std::uint8_t*>(tx), size));
 }
@@ -232,7 +230,7 @@ Status readDMA(I2C_HandleTypeDef& handle, I2cSeqState& seq, i2c::Address address
                std::uint8_t* rx, std::uint16_t size, i2c::AddressPolicy policy) noexcept {
     seq.clear();
     std::uint16_t dev{};
-    if (rx == nullptr || size == 0u || !i2cDmaSupported(handle.hdmarx) ||
+    if (rx == nullptr || size == 0u || !dmaNormalSupported(handle.hdmarx) ||
         !prepareAddress(handle, address, policy, dev)) return Status::error;
     return statusOf(HAL_I2C_Master_Receive_DMA(&handle, dev, rx, size));
 }
@@ -242,8 +240,8 @@ Status writeRegisterDMA(I2C_HandleTypeDef& handle, I2cSeqState& seq, i2c::Addres
                         const std::uint8_t* tx, std::uint16_t size) noexcept {
     seq.clear();
     std::uint16_t dev{}, mem_size{};
-    if (!prepareMemTransfer(handle, address, reg, reg_size, tx, size, dev, mem_size) ||
-        !i2cDmaSupported(handle.hdmatx)) return Status::error;
+    if (!prepareMemTransfer(handle, address, reg, reg_size, dev, mem_size) ||
+        !dmaNormalSupported(handle.hdmatx)) return Status::error;
     return statusOf(HAL_I2C_Mem_Write_DMA(&handle, dev, reg, mem_size, const_cast<std::uint8_t*>(tx), size));
 }
 
@@ -252,14 +250,14 @@ Status readRegisterDMA(I2C_HandleTypeDef& handle, I2cSeqState& seq, i2c::Address
                        std::uint8_t* rx, std::uint16_t size) noexcept {
     seq.clear();
     std::uint16_t dev{}, mem_size{};
-    if (!prepareMemTransfer(handle, address, reg, reg_size, rx, size, dev, mem_size) ||
-        !i2cDmaSupported(handle.hdmarx)) return Status::error;
+    if (!prepareMemTransfer(handle, address, reg, reg_size, dev, mem_size) ||
+        !dmaNormalSupported(handle.hdmarx)) return Status::error;
     return statusOf(HAL_I2C_Mem_Read_DMA(&handle, dev, reg, mem_size, rx, size));
 }
 
 Status writeSequentialFirstDMA(I2C_HandleTypeDef& handle, I2cSeqState& seq,
                                i2c::Address address, const std::uint8_t* tx, std::uint16_t size) noexcept {
-    if (!i2cDmaSupported(handle.hdmatx) || !i2cDmaSupported(handle.hdmarx)) return Status::error;
+    if (!dmaNormalSupported(handle.hdmatx) || !dmaNormalSupported(handle.hdmarx)) return Status::error;
     return startSequentialFirst(handle, seq, true, address, tx, size);
 }
 
@@ -267,7 +265,7 @@ Status readSequentialLastDMA(I2C_HandleTypeDef& handle, I2cSeqState& seq,
                              i2c::Address address, std::uint8_t* rx, std::uint16_t size) noexcept {
     seq.clear();
     std::uint16_t dev{};
-    if (rx == nullptr || size == 0u || !i2cDmaSupported(handle.hdmarx) ||
+    if (rx == nullptr || size == 0u || !dmaNormalSupported(handle.hdmarx) ||
         !prepareAddress(handle, address, i2c::AddressPolicy::standard_only, dev)) return Status::error;
     return statusOf(HAL_I2C_Master_Seq_Receive_DMA(&handle, dev, rx, size, I2C_LAST_FRAME));
 }

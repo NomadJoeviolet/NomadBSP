@@ -9,7 +9,7 @@
 
 #if BSP_ST_UART_ENABLED
 
-#include <uart_platform.hpp>
+#include "BSP/platform/ST/common/hal_dma.hpp"
 #include "BSP/platform/ST/common/uart/detail/uart_instances.hpp"
 
 namespace bsp::platform::st::detail {
@@ -80,29 +80,37 @@ struct Backend<platform::Stm32Hal, SeriesT, Peripheral::Uart, PhysicalId> {
         return platform::st::detail::receiveToIdleBlocking(nativeHandle(), data, size, received, timeout);
     }
 
-    [[nodiscard]] static Status transmitIT(const std::uint8_t* data, std::uint16_t size) noexcept {
-        requireInterrupt();
+    [[nodiscard]] static Status transmitIT(const std::uint8_t* data, std::uint16_t size) noexcept
+        requires interrupt_supported {
         return platform::st::detail::transmitIT(nativeHandle(), data, size);
     }
-    [[nodiscard]] static Status receiveIT(std::uint8_t* data, std::uint16_t size) noexcept {
-        requireInterrupt();
+    [[nodiscard]] static Status receiveIT(std::uint8_t* data, std::uint16_t size) noexcept
+        requires interrupt_supported {
         return platform::st::detail::receiveIT(nativeHandle(), data, size);
     }
-    [[nodiscard]] static Status receiveToIdleIT(std::uint8_t* data, std::uint16_t size) noexcept {
-        requireInterrupt();
+    [[nodiscard]] static Status receiveToIdleIT(std::uint8_t* data, std::uint16_t size) noexcept
+        requires interrupt_supported {
         return platform::st::detail::receiveToIdleIT(nativeHandle(), data, size);
     }
-    [[nodiscard]] static Status transmitDMA(const std::uint8_t* data, std::uint16_t size) noexcept {
-        requireDma();
+    [[nodiscard]] static Status transmitDMA(const std::uint8_t* data, std::uint16_t size) noexcept
+        requires dma_supported {
         return platform::st::detail::transmitDMA(nativeHandle(), data, size);
     }
-    [[nodiscard]] static Status receiveDMA(std::uint8_t* data, std::uint16_t size) noexcept {
-        requireDma();
+    [[nodiscard]] static Status receiveDMA(std::uint8_t* data, std::uint16_t size) noexcept
+        requires dma_supported {
         return platform::st::detail::receiveDMA(nativeHandle(), data, size);
     }
-    [[nodiscard]] static Status receiveToIdleDMA(std::uint8_t* data, std::uint16_t size) noexcept {
-        requireDma();
+    [[nodiscard]] static Status receiveToIdleDMA(std::uint8_t* data, std::uint16_t size) noexcept
+        requires dma_supported {
         return platform::st::detail::receiveToIdleDMA(nativeHandle(), data, size);
+    }
+
+    [[nodiscard]] static bool rxCircular() noexcept {
+#if BSP_ST_UART_DMA_ENABLED
+        return platform::st::detail::dmaCircularSupported(nativeHandle().hdmarx);
+#else
+        return false;
+#endif
     }
 
     [[nodiscard]] static bool txBusy() noexcept { return platform::st::detail::txBusy(nativeHandle()); }
@@ -164,15 +172,6 @@ struct Backend<platform::Stm32Hal, SeriesT, Peripheral::Uart, PhysicalId> {
 #endif
 
 private:
-    static consteval void requireInterrupt() noexcept {
-        static_assert(interrupt_supported || sizeof(SeriesT) == 0,
-                      "UART interrupt transfers require USE_HAL_UART_REGISTER_CALLBACKS=1");
-    }
-    static consteval void requireDma() noexcept {
-        static_assert(dma_supported || sizeof(SeriesT) == 0,
-                      "UART DMA transfers require HAL DMA and USE_HAL_UART_REGISTER_CALLBACKS=1");
-    }
-
 #if USE_HAL_UART_REGISTER_CALLBACKS == 1
     inline static Handler txCompleteHandler_{};
     inline static RxHandler rxCompleteHandler_{};
