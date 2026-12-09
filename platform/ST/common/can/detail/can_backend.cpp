@@ -42,6 +42,7 @@ namespace bsp::platform::st::detail {
 Status readConfig(const CAN_HandleTypeDef& handle, can::Config& config) noexcept {
     if (handle.Instance == nullptr || HAL_CAN_GetState(&handle) == HAL_CAN_STATE_RESET) return Status::error;
     const auto& init = handle.Init;
+
     can::OperatingMode mode{};
     switch (init.Mode) {
     case CAN_MODE_NORMAL:          mode = can::OperatingMode::normal; break;
@@ -50,15 +51,16 @@ Status readConfig(const CAN_HandleTypeDef& handle, can::Config& config) noexcept
     case CAN_MODE_SILENT_LOOPBACK: mode = can::OperatingMode::silent_loopback; break;
     default: return Status::error;
     }
-    config = {
-        mode,
-        {
-            static_cast<std::uint16_t>(init.Prescaler),
-            static_cast<std::uint8_t>(((init.TimeSeg1 & CAN_BTR_TS1) >> CAN_BTR_TS1_Pos) + 1U),
-            static_cast<std::uint8_t>(((init.TimeSeg2 & CAN_BTR_TS2) >> CAN_BTR_TS2_Pos) + 1U),
-            static_cast<std::uint8_t>(((init.SyncJumpWidth & CAN_BTR_SJW) >> CAN_BTR_SJW_Pos) + 1U),
+
+    config = can::Config{
+        .mode = mode,
+        .timing = {
+            .prescaler = static_cast<std::uint16_t>(init.Prescaler),
+            .time_seg1 = static_cast<std::uint8_t>(((init.TimeSeg1 & CAN_BTR_TS1) >> CAN_BTR_TS1_Pos) + 1U),
+            .time_seg2 = static_cast<std::uint8_t>(((init.TimeSeg2 & CAN_BTR_TS2) >> CAN_BTR_TS2_Pos) + 1U),
+            .sjw = static_cast<std::uint8_t>(((init.SyncJumpWidth & CAN_BTR_SJW) >> CAN_BTR_SJW_Pos) + 1U),
         },
-        init.AutoRetransmission == ENABLE,
+        .auto_retransmission = (init.AutoRetransmission == ENABLE),
     };
     return Status::ok;
 }
@@ -90,7 +92,6 @@ Status writeConfig(CAN_HandleTypeDef& handle, bool& prepared, const can::Config&
     handle.Init.AutoRetransmission = config.auto_retransmission ? ENABLE : DISABLE;
     if (HAL_CAN_Init(&handle) != HAL_OK) {
         handle.Init = prev;
-        (void)HAL_CAN_Init(&handle);
         return Status::error;
     }
     prepared = false;

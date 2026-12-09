@@ -40,24 +40,30 @@ bool validExchange(const USART_HandleTypeDef& h, const std::uint8_t* tx,
 } // namespace
 
 Status readConfig(const USART_HandleTypeDef& handle, usrt::Config& config) noexcept {
-    if (handle.Instance == nullptr || handle.State == HAL_USART_STATE_RESET || !byteTransfer(handle, 1u))
+    if (handle.Instance == nullptr || handle.State == HAL_USART_STATE_RESET || !byteTransfer(handle, 1u)) {
         return Status::error;
+    }
     const auto& init = handle.Init;
     if ((init.CLKPolarity != USART_POLARITY_LOW && init.CLKPolarity != USART_POLARITY_HIGH) ||
         (init.CLKPhase != USART_PHASE_1EDGE && init.CLKPhase != USART_PHASE_2EDGE)) {
         return Status::error;
     }
-    config = {
-        init.BaudRate,
-        init.CLKPolarity == USART_POLARITY_HIGH ? usrt::ClockPolarity::high : usrt::ClockPolarity::low,
-        init.CLKPhase == USART_PHASE_2EDGE ? usrt::ClockPhase::second_edge : usrt::ClockPhase::first_edge,
+
+    config = usrt::Config{
+        .baud_rate = init.BaudRate,
+        .clock_polarity = (init.CLKPolarity == USART_POLARITY_HIGH)
+            ? usrt::ClockPolarity::high : usrt::ClockPolarity::low,
+        .clock_phase = (init.CLKPhase == USART_PHASE_2EDGE)
+            ? usrt::ClockPhase::second_edge : usrt::ClockPhase::first_edge,
     };
     return Status::ok;
 }
 
 Status writeConfig(USART_HandleTypeDef& handle, const usrt::Config& config) noexcept {
     if (handle.Instance == nullptr || handle.State == HAL_USART_STATE_RESET ||
-        !validSynchronousMaster(handle) || config.baud_rate == 0U) return Status::error;
+        !validSynchronousMaster(handle) || config.baud_rate == 0U) {
+        return Status::error;
+    }
     if (usrtBusy(handle)) return Status::busy;
     if ((config.clock_polarity != usrt::ClockPolarity::low && config.clock_polarity != usrt::ClockPolarity::high) ||
         (config.clock_phase != usrt::ClockPhase::first_edge && config.clock_phase != usrt::ClockPhase::second_edge)) {
@@ -66,8 +72,10 @@ Status writeConfig(USART_HandleTypeDef& handle, const usrt::Config& config) noex
 
     const auto prev = handle.Init;
     handle.Init.BaudRate = config.baud_rate;
-    handle.Init.CLKPolarity = config.clock_polarity == usrt::ClockPolarity::high ? USART_POLARITY_HIGH : USART_POLARITY_LOW;
-    handle.Init.CLKPhase = config.clock_phase == usrt::ClockPhase::second_edge ? USART_PHASE_2EDGE : USART_PHASE_1EDGE;
+    handle.Init.CLKPolarity = (config.clock_polarity == usrt::ClockPolarity::high)
+        ? USART_POLARITY_HIGH : USART_POLARITY_LOW;
+    handle.Init.CLKPhase = (config.clock_phase == usrt::ClockPhase::second_edge)
+        ? USART_PHASE_2EDGE : USART_PHASE_1EDGE;
     if (HAL_USART_Init(&handle) != HAL_OK) {
         handle.Init = prev;
         (void)HAL_USART_Init(&handle);

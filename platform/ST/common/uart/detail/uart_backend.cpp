@@ -16,43 +16,68 @@ bool byteTransfer(const UART_HandleTypeDef& handle) noexcept {
 } // namespace
 
 Status readConfig(const UART_HandleTypeDef& handle, uart::Config& config) noexcept {
-    if (handle.Instance == nullptr || handle.gState == HAL_UART_STATE_RESET || !byteTransfer(handle))
+    if (handle.Instance == nullptr || handle.gState == HAL_UART_STATE_RESET || !byteTransfer(handle)) {
         return Status::error;
+    }
     const auto& init = handle.Init;
-    uart::StopBits stop{};
-    if (init.StopBits == UART_STOPBITS_1) stop = uart::StopBits::one;
-    else if (init.StopBits == UART_STOPBITS_2) stop = uart::StopBits::two;
-    else return Status::error;
+
+    uart::StopBits stop_bits{};
+    if (init.StopBits == UART_STOPBITS_1) {
+        stop_bits = uart::StopBits::one;
+    } else if (init.StopBits == UART_STOPBITS_2) {
+        stop_bits = uart::StopBits::two;
+    } else {
+        return Status::error;
+    }
 
     uart::Parity parity{};
-    if (init.Parity == UART_PARITY_NONE && init.WordLength == UART_WORDLENGTH_8B) parity = uart::Parity::none;
-    else if (init.Parity == UART_PARITY_EVEN && init.WordLength == UART_WORDLENGTH_9B) parity = uart::Parity::even;
-    else if (init.Parity == UART_PARITY_ODD && init.WordLength == UART_WORDLENGTH_9B) parity = uart::Parity::odd;
-    else return Status::error;
+    if (init.Parity == UART_PARITY_NONE && init.WordLength == UART_WORDLENGTH_8B) {
+        parity = uart::Parity::none;
+    } else if (init.Parity == UART_PARITY_EVEN && init.WordLength == UART_WORDLENGTH_9B) {
+        parity = uart::Parity::even;
+    } else if (init.Parity == UART_PARITY_ODD && init.WordLength == UART_WORDLENGTH_9B) {
+        parity = uart::Parity::odd;
+    } else {
+        return Status::error;
+    }
 
-    config = {init.BaudRate, stop, parity};
+    config = uart::Config{
+        .baud_rate = init.BaudRate,
+        .stop_bits = stop_bits,
+        .parity = parity,
+    };
     return Status::ok;
 }
 
 Status writeConfig(UART_HandleTypeDef& handle, const uart::Config& config) noexcept {
-    if (handle.Instance == nullptr || handle.gState == HAL_UART_STATE_RESET || config.baud_rate == 0U)
+    if (handle.Instance == nullptr || handle.gState == HAL_UART_STATE_RESET || config.baud_rate == 0U) {
         return Status::error;
+    }
     if (txBusy(handle) || rxBusy(handle)) return Status::busy;
 
-    std::uint32_t stop{};
-    if (config.stop_bits == uart::StopBits::one) stop = UART_STOPBITS_1;
-    else if (config.stop_bits == uart::StopBits::two) stop = UART_STOPBITS_2;
-    else return Status::error;
+    std::uint32_t stop_bits{};
+    if (config.stop_bits == uart::StopBits::one) {
+        stop_bits = UART_STOPBITS_1;
+    } else if (config.stop_bits == uart::StopBits::two) {
+        stop_bits = UART_STOPBITS_2;
+    } else {
+        return Status::error;
+    }
 
     std::uint32_t parity{};
-    if (config.parity == uart::Parity::none) parity = UART_PARITY_NONE;
-    else if (config.parity == uart::Parity::even) parity = UART_PARITY_EVEN;
-    else if (config.parity == uart::Parity::odd) parity = UART_PARITY_ODD;
-    else return Status::error;
+    if (config.parity == uart::Parity::none) {
+        parity = UART_PARITY_NONE;
+    } else if (config.parity == uart::Parity::even) {
+        parity = UART_PARITY_EVEN;
+    } else if (config.parity == uart::Parity::odd) {
+        parity = UART_PARITY_ODD;
+    } else {
+        return Status::error;
+    }
 
     const auto prev = handle.Init;
     handle.Init.BaudRate = config.baud_rate;
-    handle.Init.StopBits = stop;
+    handle.Init.StopBits = stop_bits;
     handle.Init.Parity = parity;
     handle.Init.WordLength = (parity == UART_PARITY_NONE) ? UART_WORDLENGTH_8B : UART_WORDLENGTH_9B;
     if (HAL_UART_Init(&handle) != HAL_OK) {

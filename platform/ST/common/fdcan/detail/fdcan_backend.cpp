@@ -114,22 +114,22 @@ Status readConfig(const FDCAN_HandleTypeDef& handle, fdcan::Config& config) noex
     default: return Status::error;
     }
 
-    config = {
-        mode,
-        format,
-        {
-            static_cast<std::uint16_t>(init.NominalPrescaler),
-            static_cast<std::uint16_t>(init.NominalTimeSeg1),
-            static_cast<std::uint8_t>(init.NominalTimeSeg2),
-            static_cast<std::uint8_t>(init.NominalSyncJumpWidth),
+    config = fdcan::Config{
+        .mode = mode,
+        .frame_format = format,
+        .nominal_timing = {
+            .prescaler = static_cast<std::uint16_t>(init.NominalPrescaler),
+            .time_seg1 = static_cast<std::uint16_t>(init.NominalTimeSeg1),
+            .time_seg2 = static_cast<std::uint8_t>(init.NominalTimeSeg2),
+            .sjw = static_cast<std::uint8_t>(init.NominalSyncJumpWidth),
         },
-        {
-            static_cast<std::uint16_t>(init.DataPrescaler),
-            static_cast<std::uint16_t>(init.DataTimeSeg1),
-            static_cast<std::uint8_t>(init.DataTimeSeg2),
-            static_cast<std::uint8_t>(init.DataSyncJumpWidth),
+        .data_timing = {
+            .prescaler = static_cast<std::uint16_t>(init.DataPrescaler),
+            .time_seg1 = static_cast<std::uint16_t>(init.DataTimeSeg1),
+            .time_seg2 = static_cast<std::uint8_t>(init.DataTimeSeg2),
+            .sjw = static_cast<std::uint8_t>(init.DataSyncJumpWidth),
         },
-        init.AutoRetransmission == ENABLE,
+        .auto_retransmission = (init.AutoRetransmission == ENABLE),
     };
     return Status::ok;
 }
@@ -179,7 +179,6 @@ Status writeConfig(FDCAN_HandleTypeDef& handle, bool& prepared, const fdcan::Con
     }
     if (HAL_FDCAN_Init(&handle) != HAL_OK) {
         handle.Init = prev;
-        (void)HAL_FDCAN_Init(&handle);
         return Status::error;
     }
     prepared = false;
@@ -216,9 +215,11 @@ Status setFilter(FDCAN_HandleTypeDef& handle, bool& prepared, const fdcan::Filte
         return Status::error;
     }
 
+    if (HAL_FDCAN_ConfigGlobalFilter(&handle, FDCAN_REJECT, FDCAN_REJECT,
+                                     FDCAN_FILTER_REMOTE, FDCAN_FILTER_REMOTE) != HAL_OK) {
+        return Status::error;
+    }
     if (!prepared) {
-        if (HAL_FDCAN_ConfigGlobalFilter(&handle, FDCAN_REJECT, FDCAN_REJECT,
-                                         FDCAN_FILTER_REMOTE, FDCAN_FILTER_REMOTE) != HAL_OK) return Status::error;
         if (const auto s = configureNotifications(handle); s != Status::ok) return s;
         prepared = true;
     }

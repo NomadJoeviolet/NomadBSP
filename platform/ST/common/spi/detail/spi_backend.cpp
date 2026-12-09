@@ -84,17 +84,24 @@ Status readConfig(const SPI_HandleTypeDef& handle, spi::Config& config) noexcept
         (init.CLKPhase != SPI_PHASE_1EDGE && init.CLKPhase != SPI_PHASE_2EDGE)) {
         return Status::error;
     }
+
     std::uint16_t prescaler = 0u;
     for (std::uint16_t i = 0; i < 8u; ++i) {
-        if (init.BaudRatePrescaler == kPrescalers[i]) { prescaler = static_cast<std::uint16_t>(2u << i); break; }
+        if (init.BaudRatePrescaler == kPrescalers[i]) {
+            prescaler = static_cast<std::uint16_t>(2u << i);
+            break;
+        }
     }
     if (prescaler == 0u) return Status::error;
 
-    config = {
-        init.DataSize == SPI_DATASIZE_16BIT ? spi::FrameSize::sixteen_bit : spi::FrameSize::eight_bit,
-        init.CLKPolarity == SPI_POLARITY_HIGH ? spi::ClockPolarity::high : spi::ClockPolarity::low,
-        init.CLKPhase == SPI_PHASE_2EDGE ? spi::ClockPhase::second_edge : spi::ClockPhase::first_edge,
-        prescaler,
+    config = spi::Config{
+        .frame_size = (init.DataSize == SPI_DATASIZE_16BIT)
+            ? spi::FrameSize::sixteen_bit : spi::FrameSize::eight_bit,
+        .clock_polarity = (init.CLKPolarity == SPI_POLARITY_HIGH)
+            ? spi::ClockPolarity::high : spi::ClockPolarity::low,
+        .clock_phase = (init.CLKPhase == SPI_PHASE_2EDGE)
+            ? spi::ClockPhase::second_edge : spi::ClockPhase::first_edge,
+        .baud_prescaler = prescaler,
     };
     return Status::ok;
 }
@@ -110,9 +117,12 @@ Status writeConfig(SPI_HandleTypeDef& handle, const spi::Config& config) noexcep
     }
 
     const auto prev = handle.Init;
-    handle.Init.DataSize = config.frame_size == spi::FrameSize::sixteen_bit ? SPI_DATASIZE_16BIT : SPI_DATASIZE_8BIT;
-    handle.Init.CLKPolarity = config.clock_polarity == spi::ClockPolarity::high ? SPI_POLARITY_HIGH : SPI_POLARITY_LOW;
-    handle.Init.CLKPhase = config.clock_phase == spi::ClockPhase::second_edge ? SPI_PHASE_2EDGE : SPI_PHASE_1EDGE;
+    handle.Init.DataSize = (config.frame_size == spi::FrameSize::sixteen_bit)
+        ? SPI_DATASIZE_16BIT : SPI_DATASIZE_8BIT;
+    handle.Init.CLKPolarity = (config.clock_polarity == spi::ClockPolarity::high)
+        ? SPI_POLARITY_HIGH : SPI_POLARITY_LOW;
+    handle.Init.CLKPhase = (config.clock_phase == spi::ClockPhase::second_edge)
+        ? SPI_PHASE_2EDGE : SPI_PHASE_1EDGE;
     handle.Init.BaudRatePrescaler = kPrescalers[std::countr_zero(config.baud_prescaler) - 1u];
     if (HAL_SPI_Init(&handle) != HAL_OK) {
         handle.Init = prev;
