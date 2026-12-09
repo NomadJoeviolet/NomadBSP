@@ -1,5 +1,5 @@
 set(BSP_GENERATED_DIR "${CMAKE_CURRENT_LIST_DIR}/generated")
-set(BSP_IOC_FILE "${BSP_GENERATED_DIR}/robotic_exoskeleton.ioc")
+set(BSP_IOC_FILE "${BSP_GENERATED_DIR}/dm_mc02_h723.ioc")
 set(BSP_PLATFORM ST)
 set(BSP_SERIES H7)
 set(BSP_DEVICE STM32H723)
